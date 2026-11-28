@@ -539,32 +539,3 @@ function can_manage_event(int $eventId): bool
 
     return false;
 }
-
-/**
- * Fetch an organizer's profile record by user_id
- *
- * @param int $userId
- * @return array|null
- */
-function get_organizer_profile(int $userId): ?array
-{
-    $pdo = get_db_connection();
-    if (!$pdo || $userId <= 0) {
-        return null;
-    }
-
-    try {
-        $stmt = $pdo->prepare("
-            SELECT profile_id, user_id, organization, bio, phone, approval_status, created_at
-            FROM organizer_profiles
-            WHERE user_id = :uid
-            LIMIT 1
-        ");
-        $stmt->execute([':uid' => $userId]);
-        $row = $stmt->fetch();
-        return $row ?: null;
-    } catch (\PDOException $e) {
-        error_log('get_organizer_profile error: ' . $e->getMessage());
-        return null;
-    }
-}
