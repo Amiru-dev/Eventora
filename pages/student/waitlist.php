@@ -14,19 +14,30 @@ require_role('student');
 $currentUser = current_user();
 $userId = (int)$currentUser['user_id'];
 
-// Handle POST actions (leave, accept, decline)
+// Handle POST actions (join, leave, accept, decline)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    verify_csrf();
+    if (!verify_csrf()) {
+        set_flash('danger', 'Invalid or expired security token. Please try again.');
+        redirect(APP_URL . '/pages/student/waitlist.php');
+    }
     $action  = trim($_POST['action'] ?? '');
     $eventId = (int)($_POST['event_id'] ?? 0);
     $entryId = (int)($_POST['entry_id'] ?? 0);
 
-    if ($action === 'leave' && $eventId > 0) {
+    if ($action === 'join' && $eventId > 0) {
+        $seats  = max(1, (int)($_POST['seats'] ?? 1));
+        $result = join_waitlist($userId, $eventId, $seats);
+        if ($result['success']) {
+            set_flash('success', 'You have been added to the waitlist queue.');
+        } else {
+            set_flash('danger', $result['error'] ?? 'Could not join waitlist.');
+        }
+    } elseif ($action === 'leave' && $eventId > 0) {
         $result = leave_waitlist($userId, $eventId);
         if ($result['success']) {
             set_flash('success', 'You have been removed from the waitlist.');
         } else {
-            set_flash('error', $result['error'] ?? 'Could not leave waitlist.');
+            set_flash('danger', $result['error'] ?? 'Could not leave waitlist.');
         }
     } elseif ($action === 'accept' && $entryId > 0) {
         $result = accept_waitlist_offer($userId, $entryId);
@@ -34,14 +45,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             set_flash('success', 'Seat offer accepted! Proceed to book your seat.');
             redirect(APP_URL . '/pages/event_detail.php?id=' . $result['event_id']);
         } else {
-            set_flash('error', $result['error'] ?? 'Could not accept offer.');
+            set_flash('danger', $result['error'] ?? 'Could not accept offer.');
         }
     } elseif ($action === 'decline' && $entryId > 0) {
         $result = decline_waitlist_offer($userId, $entryId);
         if ($result['success']) {
             set_flash('info', 'Offer declined. The seat will be offered to the next person in queue.');
         } else {
-            set_flash('error', $result['error'] ?? 'Could not decline offer.');
+            set_flash('danger', $result['error'] ?? 'Could not decline offer.');
         }
     }
     redirect(APP_URL . '/pages/student/waitlist.php');

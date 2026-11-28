@@ -159,7 +159,7 @@ include __DIR__ . '/../../templates/header.php';
                                         } elseif (str_starts_with($act, 'checkin.duplicate')) {
                                             $badgeClass = 'bg-danger';
                                         } elseif (str_starts_with($act, 'promo.')) {
-                                            $badgeClass = 'bg-purple text-white';
+                                            $badgeClass = 'bg-secondary text-white';
                                         }
                                     ?>
                                     <tr>

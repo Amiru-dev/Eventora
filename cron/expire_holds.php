@@ -11,6 +11,11 @@
  * Schedule: Every 1 minute (* * * * *)
  */
 
+if (php_sapi_name() !== 'cli') {
+    http_response_code(403);
+    die("403 Forbidden: This script is restricted to command-line execution.\n");
+}
+
 require_once __DIR__ . '/../config/app.php';
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../includes/helpers.php';

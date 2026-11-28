@@ -148,38 +148,93 @@ function process_payhere_notification(array $postData): array
     try {
         $pdo = getDBConnection();
 
-        // 2. Lookup existing payment record
+        $pdo->beginTransaction();
+
+        // 2. Lookup and lock payment & booking records to prevent concurrent callback/expiry races
         $stmt = $pdo->prepare("
-            SELECT p.*, b.booking_id, b.booking_ref, b.user_id, b.event_id, b.seats, b.status as booking_status, b.total as booking_total
+            SELECT p.*, b.booking_id, b.booking_ref, b.user_id, b.event_id, b.seats, b.promo_code_id, b.status as booking_status, b.total as booking_total
             FROM payments p
             JOIN bookings b ON p.booking_id = b.booking_id
             WHERE p.order_ref = :oref
             LIMIT 1
+            FOR UPDATE
         ");
         $stmt->execute([':oref' => $orderRef]);
         $payment = $stmt->fetch();
 
         if (!$payment) {
+            $pdo->rollBack();
             return ['success' => false, 'message' => 'Order reference not found.', 'http_code' => 404];
         }
 
         // 3. IDEMPOTENCY CHECK (FR-PAY-006): If already successfully confirmed, do nothing further!
         if ($payment['status'] === 'success' && $payment['booking_status'] === 'confirmed') {
+            $pdo->commit();
             return ['success' => true, 'message' => 'Duplicate notification ignored (idempotent confirmation).', 'http_code' => 200];
         }
 
-        $bookingId  = (int)$payment['booking_id'];
-        $bookingRef = $payment['booking_ref'] ?? null;
-        $userId     = (int)$payment['user_id'];
-        $eventId    = (int)$payment['event_id'];
-        $seats      = (int)$payment['seats'];
-
-        $pdo->beginTransaction();
+        $bookingId     = (int)$payment['booking_id'];
+        $bookingRef    = $payment['booking_ref'] ?? null;
+        $bookingStatus = $payment['booking_status'];
+        $bookingTotal  = (float)$payment['booking_total'];
+        $userId        = (int)$payment['user_id'];
+        $eventId       = (int)$payment['event_id'];
+        $seats         = (int)$payment['seats'];
+        $promoCodeId   = !empty($payment['promo_code_id']) ? (int)$payment['promo_code_id'] : null;
 
         if ($statusCode === 2) {
             // =========================================================
             // SUCCESSFUL PAYMENT (status_code = 2)
             // =========================================================
+            // Verify paid amount and currency match authoritative booking total
+            if (strtoupper($currency) !== 'LKR' || abs($paidAmount - $bookingTotal) > 0.01) {
+                $pdo->rollBack();
+                log_audit_action($userId, 'payment.amount_mismatch', 'payment', (int)$payment['payment_id'], [
+                    'order_ref' => $orderRef,
+                    'expected'  => $bookingTotal,
+                    'received'  => $paidAmount,
+                    'currency'  => $currency
+                ]);
+                return ['success' => false, 'message' => 'Payment amount or currency mismatch.', 'http_code' => 400];
+            }
+
+            // If booking hold had expired or been cancelled before IPN arrived, attempt safe seat re-allocation
+            if ($bookingStatus !== 'pending_payment') {
+                $reAlloc = $pdo->prepare("
+                    UPDATE events
+                    SET seats_available = seats_available - :seats, updated_at = NOW()
+                    WHERE event_id = :eid AND seats_available >= :seats AND status = 'published'
+                ");
+                $reAlloc->execute([':seats' => $seats, ':eid' => $eventId]);
+
+                if ($reAlloc->rowCount() === 0) {
+                    $updPay = $pdo->prepare("
+                        UPDATE payments SET
+                            status = 'refunded',
+                            payhere_tx_ref = :txref,
+                            response_code = :rcode,
+                            hash_verified = 1,
+                            updated_at = NOW()
+                        WHERE order_ref = :oref
+                    ");
+                    $updPay->execute([
+                        ':txref' => $payhereTxRef,
+                        ':rcode' => $statusCode,
+                        ':oref'  => $orderRef
+                    ]);
+                    $pdo->commit();
+                    log_audit_action($userId, 'payment.late_sold_out', 'payment', (int)$payment['payment_id'], [
+                        'order_ref'      => $orderRef,
+                        'booking_status' => $bookingStatus
+                    ]);
+                    return ['success' => false, 'message' => 'Seat hold expired and event is now sold out.', 'http_code' => 409];
+                }
+
+                if ($promoCodeId) {
+                    $pdo->prepare("UPDATE promo_codes SET times_used = times_used + 1 WHERE promo_id = :pid")
+                        ->execute([':pid' => $promoCodeId]);
+                }
+            }
             // Update payment record (FR-PAY-007)
             $updPay = $pdo->prepare("
                 UPDATE payments SET
@@ -201,7 +256,8 @@ function process_payhere_notification(array $postData): array
             $updBkg = $pdo->prepare("
                 UPDATE bookings SET
                     status = 'confirmed',
-                    hold_expires_at = NULL
+                    hold_expires_at = NULL,
+                    cancelled_at = NULL
                 WHERE booking_id = :bid
             ");
             $updBkg->execute([':bid' => $bookingId]);
@@ -264,31 +320,41 @@ function process_payhere_notification(array $postData): array
                 ':oref'    => $orderRef
             ]);
 
-            // Release held seats back to capacity (FR-PAY-008, BR-08)
-            $relSeats = $pdo->prepare("
-                UPDATE events SET
-                    seats_available = seats_available + :seats,
-                    updated_at = NOW()
-                WHERE event_id = :eid
-            ");
-            $relSeats->execute([
-                ':seats' => $seats,
-                ':eid'   => $eventId
-            ]);
+            $seatsReleased = false;
+            // Only release seats & promo if booking is currently holding seats in pending_payment
+            if ($bookingStatus === 'pending_payment') {
+                $updBkg = $pdo->prepare("
+                    UPDATE bookings SET
+                        status = 'cancelled',
+                        cancelled_at = NOW()
+                    WHERE booking_id = :bid AND status = 'pending_payment'
+                ");
+                $updBkg->execute([':bid' => $bookingId]);
 
-            // Update booking status
-            $updBkg = $pdo->prepare("
-                UPDATE bookings SET
-                    status = 'cancelled',
-                    cancelled_at = NOW()
-                WHERE booking_id = :bid
-            ");
-            $updBkg->execute([':bid' => $bookingId]);
+                if ($updBkg->rowCount() > 0) {
+                    $relSeats = $pdo->prepare("
+                        UPDATE events SET
+                            seats_available = seats_available + :seats,
+                            updated_at = NOW()
+                        WHERE event_id = :eid
+                    ");
+                    $relSeats->execute([
+                        ':seats' => $seats,
+                        ':eid'   => $eventId
+                    ]);
+
+                    if ($promoCodeId) {
+                        $pdo->prepare("UPDATE promo_codes SET times_used = GREATEST(0, times_used - 1) WHERE promo_id = :pid AND times_used > 0")
+                            ->execute([':pid' => $promoCodeId]);
+                    }
+                    $seatsReleased = true;
+                }
+            }
 
             $pdo->commit();
 
             // Offer released seats to FIFO waitlist if enabled
-            if (file_exists(__DIR__ . '/bookings.php')) {
+            if ($seatsReleased && file_exists(__DIR__ . '/bookings.php')) {
                 require_once __DIR__ . '/bookings.php';
                 if (function_exists('notify_waitlist_for_released_seats')) {
                     notify_waitlist_for_released_seats($eventId, $seats);

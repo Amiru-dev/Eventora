@@ -29,37 +29,52 @@ start_session_safe();
  * @param string $ip
  * @return bool
  */
+function get_rate_limit_file(string $ip): string
+{
+    return rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'eventora_ratelimit_' . hash('sha256', $ip) . '.json';
+}
+
 function is_login_rate_limited(string $ip): bool
 {
-    start_session_safe();
-    $attempts = $_SESSION['login_failures'][$ip] ?? null;
-    if ($attempts && $attempts['count'] >= 5) {
-        if (time() - $attempts['first_time'] < 900) { // 15-minute lockout window
+    $file = get_rate_limit_file($ip);
+    if (!file_exists($file)) {
+        return false;
+    }
+
+    $raw = @file_get_contents($file);
+    $attempts = $raw ? json_decode($raw, true) : null;
+    if (is_array($attempts) && ($attempts['count'] ?? 0) >= 5) {
+        if (time() - (int)($attempts['first_time'] ?? 0) < 900) { // 15-minute lockout window
             return true;
-        } else {
-            // Lockout window expired; reset
-            unset($_SESSION['login_failures'][$ip]);
         }
+        @unlink($file);
     }
     return false;
 }
 
 /**
- * Record a failed login attempt for rate-limiting
+ * Record a failed login attempt for rate-limiting (IP-scoped, persistent across sessions)
  * 
  * @param string $ip
  */
 function record_login_failure_rate(string $ip): void
 {
-    start_session_safe();
-    if (!isset($_SESSION['login_failures'][$ip])) {
-        $_SESSION['login_failures'][$ip] = [
-            'count'      => 1,
-            'first_time' => time()
-        ];
-    } else {
-        $_SESSION['login_failures'][$ip]['count']++;
+    $file = get_rate_limit_file($ip);
+    $now = time();
+    $data = ['count' => 1, 'first_time' => $now];
+
+    if (file_exists($file)) {
+        $raw = @file_get_contents($file);
+        $existing = $raw ? json_decode($raw, true) : null;
+        if (is_array($existing) && ($now - (int)($existing['first_time'] ?? 0)) < 900) {
+            $data = [
+                'count'      => ((int)($existing['count'] ?? 0)) + 1,
+                'first_time' => (int)($existing['first_time'] ?? $now)
+            ];
+        }
     }
+
+    @file_put_contents($file, json_encode($data), LOCK_EX);
 }
 
 /**
@@ -69,9 +84,9 @@ function record_login_failure_rate(string $ip): void
  */
 function reset_login_failures_rate(string $ip): void
 {
-    start_session_safe();
-    if (isset($_SESSION['login_failures'][$ip])) {
-        unset($_SESSION['login_failures'][$ip]);
+    $file = get_rate_limit_file($ip);
+    if (file_exists($file)) {
+        @unlink($file);
     }
 }
 
@@ -100,6 +115,10 @@ function register_student(string $name, string $email, string $password): array
 
     if (strlen($password) < 8) {
         return ['success' => false, 'error' => 'Password must be at least 8 characters long.'];
+    }
+
+    if (!preg_match('/[A-Za-z]/', $password) || !preg_match('/[0-9]/', $password)) {
+        return ['success' => false, 'error' => 'Password must include both letters and numbers.'];
     }
 
     try {
@@ -173,6 +192,12 @@ function register_organizer(
     }
     if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
         return ['success' => false, 'error' => 'Please provide a valid email address.'];
+    }
+    if (!preg_match('/^\+?[0-9\s\-()]{9,15}$/', $phone)) {
+        return ['success' => false, 'error' => 'Please provide a valid contact phone number (9-15 digits).'];
+    }
+    if (mb_strlen($bio) < 15) {
+        return ['success' => false, 'error' => 'Organization description must be at least 15 characters.'];
     }
     if (strlen($password) < 8) {
         return ['success' => false, 'error' => 'Password must be at least 8 characters.'];
@@ -310,7 +335,7 @@ function login_user(string $email, string $password): array
         // Organizer approval gate (FR-AUTH-004, UC-03)
         if ($user['role'] === 'organizer') {
             if ($user['org_status'] === 'pending') {
-                record_login_failure_rate($clientIp);
+                reset_login_failures_rate($clientIp);
                 log_audit_action((int)$user['user_id'], 'auth.login_denied', 'organizer_profile', (int)($user['profile_id'] ?? 0), [
                     'status' => 'pending'
                 ]);
@@ -319,7 +344,7 @@ function login_user(string $email, string $password): array
                     'error'   => 'Your organizer account is pending administrator approval. You will receive access once verified.'
                 ];
             } elseif ($user['org_status'] === 'rejected') {
-                record_login_failure_rate($clientIp);
+                reset_login_failures_rate($clientIp);
                 log_audit_action((int)$user['user_id'], 'auth.login_denied', 'organizer_profile', (int)($user['profile_id'] ?? 0), [
                     'status' => 'rejected'
                 ]);
@@ -328,7 +353,7 @@ function login_user(string $email, string $password): array
                     'error'   => 'Your organizer application was rejected. Please contact campus administration.'
                 ];
             } elseif ($user['org_status'] === 'suspended') {
-                record_login_failure_rate($clientIp);
+                reset_login_failures_rate($clientIp);
                 log_audit_action((int)$user['user_id'], 'auth.login_denied', 'organizer_profile', (int)($user['profile_id'] ?? 0), [
                     'status' => 'suspended'
                 ]);
@@ -513,4 +538,33 @@ function can_manage_event(int $eventId): bool
     }
 
     return false;
+}
+
+/**
+ * Fetch an organizer's profile record by user_id
+ *
+ * @param int $userId
+ * @return array|null
+ */
+function get_organizer_profile(int $userId): ?array
+{
+    $pdo = get_db_connection();
+    if (!$pdo || $userId <= 0) {
+        return null;
+    }
+
+    try {
+        $stmt = $pdo->prepare("
+            SELECT profile_id, user_id, organization, bio, phone, approval_status, created_at
+            FROM organizer_profiles
+            WHERE user_id = :uid
+            LIMIT 1
+        ");
+        $stmt->execute([':uid' => $userId]);
+        $row = $stmt->fetch();
+        return $row ?: null;
+    } catch (\PDOException $e) {
+        error_log('get_organizer_profile error: ' . $e->getMessage());
+        return null;
+    }
 }

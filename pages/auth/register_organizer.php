@@ -60,7 +60,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (empty($errors)) {
             $result = register_organizer($name, $email, $password, $organization, $phone, $bio);
             if ($result['success']) {
-                set_flash_message('success', 'Your organizer application for "' . e($organization) . '" was submitted! An administrator will review and approve your account shortly.');
+                set_flash_message('success', 'Your organizer application for "' . $organization . '" was submitted! An administrator will review and approve your account shortly.');
                 redirect(APP_URL . '/pages/auth/login.php');
             } else {
                 $errors[] = $result['error'];

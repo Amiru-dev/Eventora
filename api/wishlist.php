@@ -46,6 +46,12 @@ if ($method === 'POST') {
     $input = json_decode(file_get_contents('php://input'), true);
     if (!is_array($input)) $input = $_POST;
 
+    if (!verify_csrf_token($input['csrf_token'] ?? null)) {
+        http_response_code(403);
+        echo json_encode(['success' => false, 'error' => 'Invalid or missing CSRF token.']);
+        exit;
+    }
+
     $action  = trim($input['action'] ?? 'toggle');
     $eventId = (int)($input['event_id'] ?? 0);
 

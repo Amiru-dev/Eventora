@@ -182,10 +182,44 @@ function update_event(int $eventId, int $organizerProfileId, array $data, bool $
         $waitlistEnabled = isset($data['waitlist_enabled']) ? (!empty($data['waitlist_enabled']) ? 1 : 0) : (int)$current['waitlist_enabled'];
         $description     = trim($data['description'] ?? $current['description']);
 
-        // When organizer edits a published event, return it to 'pending_approval' (UC-03)
+        // Server-side validation (FR-VAL-002)
+        if (mb_strlen($title) < 5) {
+            return ['success' => false, 'error' => 'Event title must be at least 5 characters long.'];
+        }
+        if (empty($category)) {
+            return ['success' => false, 'error' => 'Please select an event category.'];
+        }
+        if (empty($venue)) {
+            return ['success' => false, 'error' => 'Campus venue is required.'];
+        }
+        $startTs = strtotime($startDate);
+        $endTs   = strtotime($endDate);
+        if ($startTs === false || $endTs === false) {
+            return ['success' => false, 'error' => 'Invalid date format provided.'];
+        }
+        if ($endTs <= $startTs) {
+            return ['success' => false, 'error' => 'End date/time must be after the event start time.'];
+        }
+        if ($price < 0.00) {
+            return ['success' => false, 'error' => 'Price cannot be negative (enter 0 for free events).'];
+        }
+        if ($newCapacity < 1) {
+            return ['success' => false, 'error' => 'Capacity must be at least 1 seat.'];
+        }
+        if ($maxPerStudent < 1 || $maxPerStudent > MAX_SEATS_PER_STUDENT) {
+            $maxLimit = MAX_SEATS_PER_STUDENT;
+            return ['success' => false, 'error' => "Max seats per student must be between 1 and {$maxLimit}."];
+        }
+        if (mb_strlen($description) < 20) {
+            return ['success' => false, 'error' => 'Event description must be at least 20 characters long.'];
+        }
+
+        // When organizer edits a published or rejected/draft event, submit/return to 'pending_approval' (UC-03)
         $newStatus = $current['status'];
-        if (!$isAdmin && $current['status'] === 'published') {
+        $rejectionReason = $current['rejection_reason'];
+        if (!$isAdmin && in_array($current['status'], ['published', 'draft'], true)) {
             $newStatus = 'pending_approval';
+            $rejectionReason = null;
         }
 
         $updateSql = "
@@ -202,6 +236,7 @@ function update_event(int $eventId, int $organizerProfileId, array $data, bool $
                 waitlist_enabled = :waitlist_enabled,
                 description = :description,
                 status = :status,
+                rejection_reason = :rejection_reason,
                 updated_at = NOW()
             WHERE event_id = :event_id
         ";
@@ -219,6 +254,7 @@ function update_event(int $eventId, int $organizerProfileId, array $data, bool $
             ':waitlist_enabled' => $waitlistEnabled,
             ':description'      => $description,
             ':status'           => $newStatus,
+            ':rejection_reason' => $rejectionReason,
             ':event_id'         => $eventId
         ]);
 
@@ -231,23 +267,64 @@ function update_event(int $eventId, int $organizerProfileId, array $data, bool $
 }
 
 /**
+ * Retrieve organizer profile by user ID
+ *
+ * @param int $userId
+ * @return array|null
+ */
+function get_organizer_profile(int $userId): ?array
+{
+    $pdo = get_db_connection();
+    if (!$pdo) {
+        return [
+            'profile_id'        => 1,
+            'user_id'           => $userId,
+            'organization'      => 'NIIBS Tech Club',
+            'organization_name' => 'NIIBS Tech Club',
+            'approval_status'   => 'approved'
+        ];
+    }
+
+    try {
+        $stmt = $pdo->prepare("
+            SELECT op.*, op.organization AS organization_name, u.name AS user_name, u.email AS user_email
+            FROM organizer_profiles op
+            JOIN users u ON op.user_id = u.user_id
+            WHERE op.user_id = :uid
+            LIMIT 1
+        ");
+        $stmt->execute([':uid' => $userId]);
+        $row = $stmt->fetch();
+        return $row ?: null;
+    } catch (PDOException $e) {
+        error_log('get_organizer_profile error: ' . $e->getMessage());
+        return null;
+    }
+}
+
+/**
  * Retrieve single event by ID with organizer metadata
  * 
  * @param int $eventId
+ * @param bool $publishedOnly
  * @return array|null
  */
-function get_event_by_id(int $eventId): ?array
+function get_event_by_id(int $eventId, bool $publishedOnly = false): ?array
 {
     try {
         $pdo = getDBConnection();
-        $stmt = $pdo->prepare("
+        $sql = "
             SELECT e.*, op.organization as organizer_name, op.bio as organizer_bio, u.name as organizer_contact
             FROM events e
             LEFT JOIN organizer_profiles op ON e.organizer_id = op.profile_id
             LEFT JOIN users u ON op.user_id = u.user_id
             WHERE e.event_id = :id
-            LIMIT 1
-        ");
+        ";
+        if ($publishedOnly) {
+            $sql .= " AND e.status = 'published'";
+        }
+        $sql .= " LIMIT 1";
+        $stmt = $pdo->prepare($sql);
         $stmt->execute([':id' => $eventId]);
         $row = $stmt->fetch();
         return $row ?: null;
@@ -391,10 +468,6 @@ function admin_reject_event(int $eventId, int $adminUserId, string $rejectionRea
             log_audit_action($adminUserId, 'event.rejected', 'event', $eventId, ['reason' => $rejectionReason]);
         }
 
-        if ($ok) {
-            log_audit_action($adminUserId, 'event.approved', 'event', $eventId);
-        }
-
         // Dispatch event rejection notification (FR-MAIL-004)
         if ($ok && file_exists(__DIR__ . '/mailer.php')) {
             require_once __DIR__ . '/mailer.php';
@@ -514,10 +587,6 @@ function admin_approve_organizer(int $profileId, int $adminUserId): bool
             log_audit_action($adminUserId, 'organizer.approved', 'organizer_profile', $profileId);
         }
 
-        if ($ok) {
-            log_audit_action($adminUserId, 'event.approved', 'event', $eventId);
-        }
-
         // Dispatch organizer approval notification (FR-MAIL-004)
         if ($ok && file_exists(__DIR__ . '/mailer.php')) {
             require_once __DIR__ . '/mailer.php';
@@ -569,10 +638,6 @@ function admin_reject_organizer(int $profileId, int $adminUserId, string $reason
 
         if ($ok) {
             log_audit_action($adminUserId, 'organizer.rejected', 'organizer_profile', $profileId, ['reason' => $reason]);
-        }
-
-        if ($ok) {
-            log_audit_action($adminUserId, 'event.approved', 'event', $eventId);
         }
 
         // Dispatch organizer rejection notification (FR-MAIL-004)

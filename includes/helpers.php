@@ -29,10 +29,14 @@ function send_security_headers(): void
  */
 function start_session_safe(): void
 {
+    $lifetime = defined('SESSION_LIFETIME') ? (int)SESSION_LIFETIME : 3600;
     if (session_status() === PHP_SESSION_NONE) {
+        if (php_sapi_name() !== 'cli') {
+            @ini_set('session.gc_maxlifetime', (string)$lifetime);
+        }
         $cookieParams = session_get_cookie_params();
         session_set_cookie_params([
-            'lifetime' => defined('SESSION_LIFETIME') ? SESSION_LIFETIME : 3600,
+            'lifetime' => $lifetime,
             'path'     => '/',
             'domain'   => $cookieParams['domain'],
             'secure'   => isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on',
@@ -41,6 +45,16 @@ function start_session_safe(): void
         ]);
         session_start();
     }
+
+    // Enforce sliding idle session timeout
+    if (isset($_SESSION['last_activity']) && (time() - (int)$_SESSION['last_activity']) > $lifetime) {
+        $_SESSION = [];
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_regenerate_id(true);
+        }
+    }
+    $_SESSION['last_activity'] = time();
+
     send_security_headers();
 }
 
@@ -81,11 +95,17 @@ function verify_csrf_token(?string $token = null): bool
     start_session_safe();
     if ($token === null) {
         $token = $_POST['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
+        if (empty($token) && isset($_SERVER['CONTENT_TYPE']) && stripos($_SERVER['CONTENT_TYPE'], 'application/json') !== false) {
+            $json = json_decode(file_get_contents('php://input'), true);
+            if (is_array($json) && !empty($json['csrf_token'])) {
+                $token = (string)$json['csrf_token'];
+            }
+        }
     }
     if (empty($_SESSION['csrf_token']) || empty($token)) {
         return false;
     }
-    return hash_equals($_SESSION['csrf_token'], $token);
+    return hash_equals($_SESSION['csrf_token'], (string)$token);
 }
 
 /**
@@ -123,6 +143,9 @@ function e($str): string
 function set_flash_message(string $type, string $message): void
 {
     start_session_safe();
+    if ($type === 'error') {
+        $type = 'danger';
+    }
     if (!isset($_SESSION['flash_messages'])) {
         $_SESSION['flash_messages'] = [];
     }

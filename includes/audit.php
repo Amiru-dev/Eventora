@@ -21,15 +21,7 @@ require_once __DIR__ . '/reports.php';
  */
 function get_client_ip(): string
 {
-    if (!empty($_SERVER['HTTP_CLIENT_IP'])) {
-        $ip = $_SERVER['HTTP_CLIENT_IP'];
-    } elseif (!empty($_SERVER['HTTP_X_FORWARDED_FOR'])) {
-        // May contain comma-separated IPs; pick the first
-        $ips = explode(',', $_SERVER['HTTP_X_FORWARDED_FOR']);
-        $ip = trim($ips[0]);
-    } else {
-        $ip = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
-    }
+    $ip = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
 
     // Validate IP format; fallback if invalid
     if (!filter_var($ip, FILTER_VALIDATE_IP)) {
@@ -260,7 +252,7 @@ function get_audit_log_count(array $filters = []): int
 
     } catch (\PDOException $e) {
         error_log("get_audit_log_count error: " . $e->getMessage());
-        return 10;
+        return 0;
     }
 }
 
@@ -272,14 +264,15 @@ function get_audit_log_count(array $filters = []): int
 function get_audit_action_categories(): array
 {
     return [
-        'all'      => 'All Activity Categories',
-        'auth'     => 'Authentication & Access',
-        'event'    => 'Events & Approvals',
-        'booking'  => 'Bookings & Holds',
-        'payment'  => 'Payments & Callbacks',
-        'checkin'  => 'Venue Check-in',
-        'promo'    => 'Promo Codes',
-        'security' => 'Security & Throttling'
+        'all'       => 'All Activity Categories',
+        'auth'      => 'Authentication & Access',
+        'event'     => 'Events & Approvals',
+        'organizer' => 'Organizer Management',
+        'booking'   => 'Bookings & Holds',
+        'payment'   => 'Payments & Callbacks',
+        'checkin'   => 'Venue Check-in',
+        'promo'     => 'Promo Codes',
+        'security'  => 'Security & Throttling'
     ];
 }
 

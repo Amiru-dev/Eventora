@@ -234,6 +234,8 @@ function decline_waitlist_offer(int $userId, int $entryId): array
             return ['success' => false, 'error' => 'No active offer found to decline.'];
         }
 
+        resequence_waitlist((int)$evId);
+
         return ['success' => true, 'error' => null];
 
     } catch (\PDOException $e) {
@@ -428,11 +430,10 @@ function get_student_waitlist(int $userId): array
             ORDER BY w.created_at DESC
         ");
         $stmt->execute([':uid' => $userId]);
-        $results = $stmt->fetchAll();
-        return $results ?: get_mock_student_waitlist();
+        return $stmt->fetchAll();
     } catch (\PDOException $e) {
         error_log('get_student_waitlist error: ' . $e->getMessage());
-        return get_mock_student_waitlist();
+        return [];
     }
 }
 

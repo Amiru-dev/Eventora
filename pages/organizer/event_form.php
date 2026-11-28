@@ -82,7 +82,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($isEdit) {
             $result = update_event($eventId, $organizerProfileId, $postData, false);
             if ($result['success']) {
-                set_flash_message('success', 'Event "' . e($postData['title']) . '" was successfully updated and submitted for approval.');
+                set_flash_message('success', 'Event "' . $postData['title'] . '" was successfully updated and submitted for approval.');
                 redirect(APP_URL . '/pages/organizer/events.php');
             } else {
                 $errors[] = $result['error'];
@@ -90,7 +90,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             $result = create_event($organizerProfileId, $postData);
             if ($result['success']) {
-                set_flash_message('success', 'Event "' . e($postData['title']) . '" was created with status Pending Approval. An administrator will review it shortly.');
+                set_flash_message('success', 'Event "' . $postData['title'] . '" was created with status Pending Approval. An administrator will review it shortly.');
                 redirect(APP_URL . '/pages/organizer/events.php');
             } else {
                 $errors[] = $result['error'];

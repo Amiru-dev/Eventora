@@ -134,34 +134,30 @@ try {
         SELECT e.*, COALESCE(op.organization, 'University Society') as organizer_name
         FROM events e
         LEFT JOIN organizer_profiles op ON e.organizer_id = op.profile_id
-        WHERE e.status = 'published'
+        WHERE e.status = 'published' AND e.start_date > NOW()
         ORDER BY e.start_date ASC
     ";
     $stmt = $pdo->query($sql);
     $rows = $stmt->fetchAll();
 
-    if (!empty($rows)) {
-        foreach ($rows as $row) {
-            $events[] = [
-                'event_id'         => (int)$row['event_id'],
-                'title'            => $row['title'],
-                'category'         => $row['category'],
-                'venue'            => $row['venue'],
-                'start_date'       => $row['start_date'],
-                'end_date'         => $row['end_date'],
-                'price'            => (float)$row['price'],
-                'capacity'         => (int)$row['capacity'],
-                'seats_available'  => (int)$row['seats_available'],
-                'status'           => $row['status'],
-                'waitlist_enabled' => (int)$row['waitlist_enabled'],
-                'max_per_student'  => (int)$row['max_per_student'],
-                'organizer_name'   => $row['organizer_name'],
-                'description'      => $row['description'],
-                'icon'             => get_category_icon($row['category'])
-            ];
-        }
-    } else {
-        $events = $fallbackEvents;
+    foreach ($rows as $row) {
+        $events[] = [
+            'event_id'         => (int)$row['event_id'],
+            'title'            => $row['title'],
+            'category'         => $row['category'],
+            'venue'            => $row['venue'],
+            'start_date'       => $row['start_date'],
+            'end_date'         => $row['end_date'],
+            'price'            => (float)$row['price'],
+            'capacity'         => (int)$row['capacity'],
+            'seats_available'  => (int)$row['seats_available'],
+            'status'           => $row['status'],
+            'waitlist_enabled' => (int)$row['waitlist_enabled'],
+            'max_per_student'  => (int)$row['max_per_student'],
+            'organizer_name'   => $row['organizer_name'],
+            'description'      => $row['description'],
+            'icon'             => get_category_icon($row['category'])
+        ];
     }
 } catch (Exception $e) {
     // If DB is offline or not yet initialized, fall back seamlessly

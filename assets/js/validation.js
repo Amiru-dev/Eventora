@@ -230,8 +230,8 @@
                 setInvalid(emailInput, 'Valid university email is required.');
                 isValid = false;
             }
-            if (passInput && passInput.value.length < 8) {
-                setInvalid(passInput, 'Password must be at least 8 characters.');
+            if (passInput && (passInput.value.length < 8 || !/[A-Za-z]/.test(passInput.value) || !/[0-9]/.test(passInput.value))) {
+                setInvalid(passInput, 'Password must be at least 8 characters and include both letters and numbers.');
                 isValid = false;
             }
             if (confirmInput && confirmInput.value !== (passInput ? passInput.value : '')) {
@@ -331,8 +331,8 @@
                 setInvalid(bioInput, 'Please provide at least 15 characters describing your club.');
                 isValid = false;
             }
-            if (passInput && passInput.value.length < 8) {
-                setInvalid(passInput, 'Password must be at least 8 characters.');
+            if (passInput && (passInput.value.length < 8 || !/[A-Za-z]/.test(passInput.value) || !/[0-9]/.test(passInput.value))) {
+                setInvalid(passInput, 'Password must be at least 8 characters and include both letters and numbers.');
                 isValid = false;
             }
             if (confirmInput && confirmInput.value !== (passInput ? passInput.value : '')) {
@@ -423,15 +423,9 @@
             maxPerStudent = parseInt(seatInput.getAttribute('max'), 10) || 10;
         }
 
-        // Active promo state
+        // Active promo state (validated via api/promos.php)
         var activePromoCode = '';
-        var activePromoDiscount = 0.00;
-
-        // Known promo codes for client-side preview simulation (BR-11)
-        var promoDirectory = {
-            'WELCOME10': { type: 'percentage', val: 0.10, minSpend: 500.00, cap: 200.00 },
-            'FLAT100': { type: 'fixed', val: 100.00, minSpend: 300.00, cap: 100.00 }
-        };
+        var activePromoData = null;
 
         function recalculate() {
             var qty = parseInt(seatInput.value, 10);
@@ -450,16 +444,18 @@
 
             // Promo discount calculation: BR-11
             var promoDiscount = 0.00;
-            if (activePromoCode && promoDirectory[activePromoCode]) {
-                var p = promoDirectory[activePromoCode];
-                if (subtotal >= p.minSpend) {
-                    if (p.type === 'percentage') {
-                        promoDiscount = subtotal * p.val;
-                        if (p.cap && promoDiscount > p.cap) {
-                            promoDiscount = p.cap;
+            if (activePromoCode && activePromoData) {
+                var minSpend = parseFloat(activePromoData.min_spend || 0);
+                if (subtotal >= minSpend) {
+                    var val = parseFloat(activePromoData.discount_value || 0);
+                    var cap = parseFloat(activePromoData.max_discount_cap || 0);
+                    if (activePromoData.discount_type === 'percentage') {
+                        promoDiscount = subtotal * (val / 100);
+                        if (cap > 0 && promoDiscount > cap) {
+                            promoDiscount = cap;
                         }
-                    } else if (p.type === 'fixed') {
-                        promoDiscount = p.val;
+                    } else if (activePromoData.discount_type === 'fixed') {
+                        promoDiscount = val;
                     }
                 }
             }
@@ -500,7 +496,7 @@
             seatInput.addEventListener('change', recalculate);
         }
 
-        // Promo code application handler
+        // Promo code application handler (queries api/promos.php)
         if (promoBtn && promoInput) {
             promoBtn.addEventListener('click', function () {
                 var code = promoInput.value.trim().toUpperCase();
@@ -508,26 +504,40 @@
 
                 if (!code) {
                     activePromoCode = '';
+                    activePromoData = null;
                     clearValidation(promoInput);
                     recalculate();
                     return;
                 }
 
-                if (promoDirectory[code]) {
-                    var promo = promoDirectory[code];
-                    var currentSubtotal = unitPrice * (parseInt(seatInput.value, 10) || 1);
-                    if (currentSubtotal < promo.minSpend) {
-                        setInvalid(promoInput, 'Minimum spend of LKR ' + promo.minSpend.toFixed(2) + ' required for code ' + code);
+                var currentSubtotal = unitPrice * (parseInt(seatInput.value, 10) || 1);
+                var apiUrl = window.location.pathname.replace(/\/pages\/.*$/, '') + '/api/promos.php?code=' + encodeURIComponent(code) + '&subtotal=' + encodeURIComponent(currentSubtotal);
+
+                fetch(apiUrl, { headers: { 'Accept': 'application/json' } })
+                    .then(function (res) { return res.json(); })
+                    .then(function (data) {
+                        if (data && data.valid) {
+                            activePromoCode = code;
+                            activePromoData = data.promo || {
+                                discount_type: 'fixed',
+                                discount_value: data.discount || 0,
+                                min_spend: 0,
+                                max_discount_cap: 0
+                            };
+                            setValid(promoInput);
+                        } else {
+                            activePromoCode = '';
+                            activePromoData = null;
+                            setInvalid(promoInput, (data && data.message) ? data.message : ('Invalid or expired promo code: ' + code));
+                        }
+                        recalculate();
+                    })
+                    .catch(function () {
                         activePromoCode = '';
-                    } else {
-                        activePromoCode = code;
-                        setValid(promoInput);
-                    }
-                } else {
-                    activePromoCode = '';
-                    setInvalid(promoInput, 'Invalid or expired promo code: ' + code);
-                }
-                recalculate();
+                        activePromoData = null;
+                        setInvalid(promoInput, 'Could not validate promo code right now.');
+                        recalculate();
+                    });
             });
         }
 
@@ -750,31 +760,19 @@
         var form = document.getElementById('tokenCheckinForm');
         if (!form) return;
 
-        var tokenInput = form.querySelector('#ticket_token');
+        var tokenInput = form.querySelector('#ticket_token_input');
         if (tokenInput) {
             tokenInput.addEventListener('input', function () {
                 var val = this.value.trim();
-                if (val.length < 6) {
+                if (val.length > 0 && val.length < 6) {
                     setInvalid(this, 'Token code must be at least 6 characters.');
-                } else {
+                } else if (val.length >= 6) {
                     setValid(this);
+                } else {
+                    clearValidation(this);
                 }
             });
         }
-
-        form.addEventListener('submit', function (e) {
-            e.preventDefault();
-            if (!tokenInput || tokenInput.value.trim().length < 6) {
-                if (tokenInput) setInvalid(tokenInput, 'Please enter a valid ticket token.');
-                return;
-            }
-
-            // Client-side simulation of check-in response
-            var enteredToken = tokenInput.value.trim();
-            alert('Validating ticket token: ' + enteredToken + '\nStatus: Entry Verified (1 Seat Confirmed)');
-            setValid(tokenInput);
-            tokenInput.value = '';
-        });
     }
 
     // =========================================================================

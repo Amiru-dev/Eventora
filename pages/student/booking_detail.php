@@ -25,8 +25,12 @@ if (empty($bookingRef)) {
 
 $booking = get_booking_by_ref($bookingRef, (int)$user['id']);
 
-// Fallback mock if database is not populated
+// Fallback mock only if DB is offline
 if (!$booking) {
+    if (get_db_connection()) {
+        set_flash_message('danger', 'Booking not found or you do not have permission to view it.');
+        redirect(APP_URL . '/pages/student/bookings.php');
+    }
     $booking = [
         'booking_id'      => 1,
         'booking_ref'     => $bookingRef,

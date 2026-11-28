@@ -59,7 +59,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($result['success']) {
                 // Auto login student
                 login_user($email, $password);
-                set_flash_message('success', 'Welcome to Eventora, ' . e($name) . '! Your student account has been created.');
+                set_flash_message('success', 'Welcome to Eventora, ' . $name . '! Your student account has been created.');
                 redirect(APP_URL . '/pages/student/dashboard.php');
             } else {
                 $errors[] = $result['error'];

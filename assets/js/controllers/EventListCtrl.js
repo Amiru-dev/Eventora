@@ -14,8 +14,9 @@ angular.module('eventoraApp').controller('EventListCtrl', ['$scope', 'EventServi
     $scope.isLoading = true;
     $scope.errorMessage = '';
 
-    // Active filters
-    $scope.searchQuery = '';
+    // Active filters (support ?search= from 404 or external links)
+    var urlParams = new URLSearchParams(window.location.search);
+    $scope.searchQuery = urlParams.get('search') || '';
     $scope.selectedCategory = '';
     $scope.selectedDate = '';
 
@@ -24,7 +25,7 @@ angular.module('eventoraApp').controller('EventListCtrl', ['$scope', 'EventServi
     $scope.sortBy = 'date_asc';
 
     // Pre-defined category list for chip selection
-    $scope.categories = ['Workshop', 'Seminar', 'Sports', 'Cultural', 'Tech'];
+    $scope.categories = ['Workshop', 'Seminar', 'Sports', 'Cultural', 'Tech', 'Social'];
 
     /**
      * Load events from backend on controller init
@@ -94,7 +95,16 @@ angular.module('eventoraApp').controller('EventListCtrl', ['$scope', 'EventServi
 
         // 3. Date filter condition (AND logic)
         if ($scope.selectedDate && $scope.selectedDate !== '') {
-            if (!event.start_date || event.start_date.substring(0, 10) !== $scope.selectedDate) {
+            var targetDate = '';
+            if ($scope.selectedDate instanceof Date && !isNaN($scope.selectedDate.getTime())) {
+                var y = $scope.selectedDate.getFullYear();
+                var m = String($scope.selectedDate.getMonth() + 1).padStart(2, '0');
+                var d = String($scope.selectedDate.getDate()).padStart(2, '0');
+                targetDate = y + '-' + m + '-' + d;
+            } else if (typeof $scope.selectedDate === 'string') {
+                targetDate = $scope.selectedDate;
+            }
+            if (targetDate && (!event.start_date || event.start_date.substring(0, 10) !== targetDate)) {
                 return false; // Failed date filter
             }
         }

@@ -196,7 +196,10 @@ function send_booking_confirmation_email(int $bookingId): array
     }
 
     if (!$bookingData) {
-        // Mock fallback data for testing
+        if ($pdo) {
+            return ['success' => false, 'email_id' => null, 'simulated' => false, 'error' => 'Booking not found for confirmation email.'];
+        }
+        // Mock fallback data only when DB is offline
         $bookingData = [
             'booking_id'     => $bookingId,
             'booking_ref'    => 'EVT-2026-9481',
@@ -286,6 +289,9 @@ function send_event_reminder_email(int $bookingId): array
     }
 
     if (!$data) {
+        if ($pdo) {
+            return ['success' => false, 'email_id' => null, 'simulated' => false, 'error' => 'Booking not found for reminder email.'];
+        }
         $data = [
             'booking_id'   => $bookingId,
             'booking_ref'  => 'EVT-2026-9481',
@@ -367,6 +373,9 @@ function send_waitlist_offer_email(int $waitlistEntryId): array
     }
 
     if (!$data) {
+        if ($pdo) {
+            return ['success' => false, 'email_id' => null, 'simulated' => false, 'error' => 'Waitlist entry not found for offer email.'];
+        }
         $data = [
             'entry_id'         => $waitlistEntryId,
             'seats_requested'  => 1,
@@ -437,6 +446,9 @@ function send_organizer_approval_email(int $userId, string $decision, ?string $r
     }
 
     if (!$user) {
+        if ($pdo) {
+            return ['success' => false, 'email_id' => null, 'simulated' => false, 'error' => 'Organizer user not found for approval email.'];
+        }
         $user = ['name' => 'Organizer', 'email' => 'organizer@eventora.com'];
     }
 
@@ -495,6 +507,9 @@ function send_event_approval_email(int $eventId, string $decision, ?string $reas
     }
 
     if (!$data) {
+        if ($pdo) {
+            return ['success' => false, 'email_id' => null, 'simulated' => false, 'error' => 'Event not found for approval email.'];
+        }
         $data = [
             'title'     => 'Campus Workshop',
             'org_name'  => 'Test Organizer',

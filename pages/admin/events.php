@@ -59,8 +59,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $statusFilter = $_GET['status'] ?? 'all';
 $events = get_all_events_admin($statusFilter);
 
-// Fallback dataset if database is empty
-if (empty($events)) {
+// Fallback dataset only if DB is offline
+if (!get_db_connection() && empty($events)) {
     $events = [
         [
             'event_id'         => 1,

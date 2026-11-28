@@ -38,14 +38,24 @@ if (!empty($token)) {
     }
 }
 
-// Fallback to sample ticket if no params provided in dev/preview
+// Fallback to sample ticket only if DB is offline
 if (!$ticket) {
+    if (get_db_connection()) {
+        set_flash('danger', 'Ticket not found.');
+        redirect(APP_URL . '/pages/student/bookings.php');
+    }
     $ticket = get_mock_ticket_by_token('TKT-8f2a9c1e4b7d603a');
 }
 
 // Permission check: student can only view their own ticket (unless organizer/admin)
 if ($currentUser['role'] === 'student' && isset($ticket['user_id']) && (int)$ticket['user_id'] !== (int)$currentUser['user_id']) {
-    set_flash('error', 'You do not have permission to view this ticket.');
+    set_flash('danger', 'You do not have permission to view this ticket.');
+    redirect(APP_URL . '/pages/student/bookings.php');
+}
+
+// Do not issue/render a confirmed ticket for unpaid or tokenless bookings
+if (($ticket['booking_status'] ?? '') === 'pending_payment' || empty($ticket['token'])) {
+    set_flash('warning', 'This booking is still pending payment. Complete checkout to receive your QR ticket.');
     redirect(APP_URL . '/pages/student/bookings.php');
 }
 

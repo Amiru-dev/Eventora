@@ -126,11 +126,10 @@ function get_student_wishlist(int $userId): array
             ORDER BY w.created_at DESC
         ");
         $stmt->execute([':uid' => $userId, ':uid2' => $userId]);
-        $results = $stmt->fetchAll();
-        return $results ?: get_mock_student_wishlist();
+        return $stmt->fetchAll();
     } catch (\PDOException $e) {
         error_log('get_student_wishlist error: ' . $e->getMessage());
-        return get_mock_student_wishlist();
+        return [];
     }
 }
 

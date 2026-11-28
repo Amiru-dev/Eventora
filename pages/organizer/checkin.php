@@ -33,8 +33,8 @@ if ($pdo) {
     }
 }
 
-// Fallback sample events if DB is empty/offline
-if (empty($events)) {
+// Fallback sample events only if DB is offline
+if (!$pdo && empty($events)) {
     $events = [
         ['event_id' => 1, 'title' => 'Introduction to Web Development', 'venue' => 'Lab 201, IT Building', 'start_date' => '2026-11-27 10:00:00'],
         ['event_id' => 5, 'title' => 'Hackathon: Code for Change', 'venue' => 'Innovation Hub', 'start_date' => '2026-12-10 09:00:00']
@@ -313,11 +313,13 @@ document.addEventListener('DOMContentLoaded', function() {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'Accept': 'application/json'
+                'Accept': 'application/json',
+                'X-CSRF-TOKEN': '<?php echo e(csrf_token()); ?>'
             },
             body: JSON.stringify({
                 token: token,
-                event_id: currentEventId
+                event_id: currentEventId,
+                csrf_token: '<?php echo e(csrf_token()); ?>'
             })
         })
         .then(res => res.json())

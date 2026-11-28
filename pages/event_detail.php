@@ -19,9 +19,9 @@ $reviewError = null;
 $ratingSummary = get_event_rating_summary($eventId);
 $reviewsList   = get_event_reviews($eventId);
 
-// Load event from database or fallback mock
+// Load event from database (must be published) or fallback mock only if DB is offline
 $dbEvent = get_event_by_id($eventId);
-if ($dbEvent) {
+if ($dbEvent && ($dbEvent['status'] ?? '') === 'published') {
     $event = [
         'id'               => (int)$dbEvent['event_id'],
         'title'            => $dbEvent['title'],
@@ -41,6 +41,11 @@ if ($dbEvent) {
         'description'      => $dbEvent['description']
     ];
 } else {
+    if (get_db_connection()) {
+        http_response_code(404);
+        include __DIR__ . '/../404.php';
+        exit;
+    }
     $event = [
         'id'               => $eventId,
         'title'            => 'Introduction to Web Development Workshop',
@@ -85,7 +90,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($revResult['success']) {
                     set_flash_message('success', 'Thank you! Your verified rating and review have been submitted.');
                 } else {
-                    set_flash_message('error', $revResult['error'] ?? 'Could not submit review.');
+                    set_flash_message('danger', $revResult['error'] ?? 'Could not submit review.');
                 }
                 redirect(APP_URL . '/pages/event_detail.php?id=' . $eventId . '#reviews-heading');
             }
@@ -155,7 +160,7 @@ include __DIR__ . '/../templates/header.php';
                 <!-- Event Visual Header -->
                 <div class="event-card-img-wrapper" style="height: 260px;">
                     <i class="bi bi-laptop display-1" aria-hidden="true"></i>
-                    <span class="event-card-badge badge-category badge-workshop">
+                    <span class="event-card-badge badge-category badge-<?php echo htmlspecialchars(strtolower(preg_replace('/[^a-z0-9]+/i', '-', $event['category']))); ?>">
                         <?php echo htmlspecialchars($event['category']); ?>
                     </span>
                     <div class="event-price-tag fs-6">
@@ -178,8 +183,8 @@ include __DIR__ . '/../templates/header.php';
                                 <i class="bi bi-calendar-check text-primary fs-5" aria-hidden="true"></i>
                                 <div>
                                     <small class="text-muted d-block">Date & Time</small>
-                                    <strong class="text-dark">Friday, Nov 27, 2026</strong>
-                                    <div class="small text-muted">10:00 AM – 01:00 PM (Asia/Colombo)</div>
+                                    <strong class="text-dark"><?php echo htmlspecialchars(format_date($event['start_date'], 'l, M d, Y')); ?></strong>
+                                    <div class="small text-muted"><?php echo htmlspecialchars(format_date($event['start_date'], 'h:i A') . ' – ' . format_date($event['end_date'], 'h:i A')); ?> (Asia/Colombo)</div>
                                 </div>
                             </div>
                         </div>
@@ -393,9 +398,15 @@ include __DIR__ . '/../templates/header.php';
                             <p class="small text-muted mb-4">
                                 This event has reached full capacity. You can join the FIFO waitlist to receive priority booking when seats are released.
                             </p>
-                            <a href="<?php echo APP_URL; ?>/pages/student/waitlist.php?join=<?php echo $eventId; ?>" class="btn btn-warning w-100 fw-bold">
-                                <i class="bi bi-hourglass-split me-1"></i> Join Waitlist Queue (FIFO)
-                            </a>
+                            <form action="<?php echo APP_URL; ?>/pages/student/waitlist.php" method="POST">
+                                <?php echo csrf_field(); ?>
+                                <input type="hidden" name="action" value="join">
+                                <input type="hidden" name="event_id" value="<?php echo $eventId; ?>">
+                                <input type="hidden" name="seats" value="1">
+                                <button type="submit" class="btn btn-warning w-100 fw-bold">
+                                    <i class="bi bi-hourglass-split me-1"></i> Join Waitlist Queue (FIFO)
+                                </button>
+                            </form>
                         </div>
                     <?php else: ?>
                         <form id="bookingForm" action="event_detail.php?id=<?php echo $eventId; ?>" method="POST" class="needs-validation" data-unit-price="<?php echo $event['price']; ?>">
@@ -444,14 +455,19 @@ include __DIR__ . '/../templates/header.php';
                                 <button type="submit" class="btn btn-primary btn-lg">
                                     <i class="bi bi-credit-card-2-front me-2" aria-hidden="true"></i> Proceed to Book
                                 </button>
-                                <a href="<?php echo APP_URL; ?>/pages/student/wishlist.php?add=<?php echo $eventId; ?>" class="btn btn-outline-secondary">
+                                <button type="submit" form="wishlistAddForm" class="btn btn-outline-secondary">
                                     <i class="bi bi-heart me-1" aria-hidden="true"></i> Add to Wishlist
-                                </a>
+                                </button>
                             </div>
 
                             <div class="text-center mt-3 small text-muted">
                                 <i class="bi bi-shield-lock-fill text-success me-1" aria-hidden="true"></i> Secure Checkout via PayHere Sandbox
                             </div>
+                        </form>
+                        <form id="wishlistAddForm" action="<?php echo APP_URL; ?>/pages/student/wishlist.php" method="POST" class="d-none">
+                            <?php echo csrf_field(); ?>
+                            <input type="hidden" name="action" value="add">
+                            <input type="hidden" name="event_id" value="<?php echo $eventId; ?>">
                         </form>
                     <?php endif; ?>
                 </div>

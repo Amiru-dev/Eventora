@@ -108,10 +108,10 @@ function get_ticket_by_token(string $token): ?array
         $stmt->execute([':token' => $token]);
         $ticket = $stmt->fetch();
 
-        return $ticket ?: get_mock_ticket_by_token($token);
+        return $ticket ?: null;
     } catch (PDOException $e) {
         error_log('get_ticket_by_token error: ' . $e->getMessage());
-        return get_mock_ticket_by_token($token);
+        return null;
     }
 }
 
@@ -159,18 +159,20 @@ function get_ticket_by_ref(string $bookingRef): ?array
         $ticket = $stmt->fetch();
 
         if ($ticket && empty($ticket['token'])) {
-            // Issue ticket if confirmed but missing
+            // Issue ticket only if booking is confirmed
             if ($ticket['booking_status'] === 'confirmed') {
                 $token = issue_booking_tickets((int)$ticket['booking_id'], (int)$ticket['event_id']);
                 $ticket['token'] = $token;
                 $ticket['ticket_status'] = 'active';
+            } else {
+                return null;
             }
         }
 
-        return $ticket ?: get_mock_ticket_by_ref($bookingRef);
+        return $ticket ?: null;
     } catch (PDOException $e) {
         error_log('get_ticket_by_ref error: ' . $e->getMessage());
-        return get_mock_ticket_by_ref($bookingRef);
+        return null;
     }
 }
 
@@ -212,10 +214,10 @@ function get_ticket_by_id(int $ticketId): ?array
         $stmt->execute([':id' => $ticketId]);
         $ticket = $stmt->fetch();
 
-        return $ticket ?: get_mock_ticket_by_id($ticketId);
+        return $ticket ?: null;
     } catch (PDOException $e) {
         error_log('get_ticket_by_id error: ' . $e->getMessage());
-        return get_mock_ticket_by_id($ticketId);
+        return null;
     }
 }
 
@@ -267,7 +269,15 @@ function verify_and_checkin_ticket(string $token, int $staffUserId, ?int $expect
         ];
     }
 
-    // Check ticket status
+    // Check booking and ticket status
+    if (isset($ticket['booking_status']) && $ticket['booking_status'] !== 'confirmed') {
+        return [
+            'result'  => 'INVALID',
+            'message' => 'This booking is not confirmed (status: ' . $ticket['booking_status'] . ').',
+            'ticket'  => $ticket
+        ];
+    }
+
     $status = strtolower($ticket['ticket_status'] ?? '');
     if ($status === 'cancelled') {
         return [
@@ -426,13 +436,13 @@ function get_event_checkin_stats(int $eventId): array
         $stmt->execute([':eid' => $eventId]);
         $row = $stmt->fetch();
 
-        $total       = (int)($row['total_tickets'] ?? 0);
+        $activeTotal = (int)($row['checked_in'] ?? 0) + (int)($row['active_remaining'] ?? 0);
         $checkedIn   = (int)($row['checked_in'] ?? 0);
         $remaining   = (int)($row['active_remaining'] ?? 0);
-        $checkinRate = $total > 0 ? round(($checkedIn / $total) * 100, 1) : 0.0;
+        $checkinRate = $activeTotal > 0 ? round(($checkedIn / $activeTotal) * 100, 1) : 0.0;
 
         return [
-            'total_tickets' => $total,
+            'total_tickets' => $activeTotal,
             'checked_in'    => $checkedIn,
             'remaining'     => $remaining,
             'checkin_rate'  => $checkinRate
@@ -490,12 +500,10 @@ function get_event_attendees(int $eventId, string $search = ''): array
 
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
-        $attendees = $stmt->fetchAll();
-
-        return $attendees ?: get_mock_event_attendees($eventId, $search);
+        return $stmt->fetchAll();
     } catch (PDOException $e) {
         error_log('get_event_attendees error: ' . $e->getMessage());
-        return get_mock_event_attendees($eventId, $search);
+        return [];
     }
 }
 

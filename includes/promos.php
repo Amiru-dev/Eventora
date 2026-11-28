@@ -39,12 +39,10 @@ function get_promo_codes(bool $activeOnly = false): array
         $sql .= " ORDER BY p.created_at DESC";
 
         $stmt = $pdo->query($sql);
-        $promos = $stmt->fetchAll();
-
-        return $promos ?: get_mock_promo_codes($activeOnly);
+        return $stmt->fetchAll();
     } catch (\PDOException $e) {
         error_log('get_promo_codes error: ' . $e->getMessage());
-        return get_mock_promo_codes($activeOnly);
+        return [];
     }
 }
 
@@ -199,9 +197,9 @@ function create_promo_code(array $data, int $adminUserId): array
 
         $promoId = (int)$pdo->lastInsertId();
         log_audit_action($adminUserId, 'promo.created', 'promo_code', $promoId, [
-            'code'          => $data['code'] ?? '',
-            'discount_type' => $discountType,
-            'discount_val'  => $discountVal
+            'code'          => $code,
+            'discount_type' => $type,
+            'discount_val'  => $val
         ]);
         return ['success' => true, 'promo_id' => $promoId, 'error' => null];
 
@@ -340,7 +338,7 @@ function validate_promo_code(string $code, float $subtotal, ?int $userId = null)
         if ($pdo) {
             $userUsageStmt = $pdo->prepare("
                 SELECT COUNT(*) FROM bookings
-                WHERE user_id = :uid AND promo_code_id = :pid AND status != 'cancelled'
+                WHERE user_id = :uid AND promo_code_id = :pid AND status IN ('confirmed', 'pending_payment')
             ");
             $userUsageStmt->execute([':uid' => $userId, ':pid' => $promo['promo_id']]);
             $timesUsedByUser = (int)$userUsageStmt->fetchColumn();
@@ -392,11 +390,32 @@ function increment_promo_usage(int $promoId): bool
         $stmt->execute([':id' => $promoId]);
         $ok = $stmt->rowCount() > 0;
         if ($ok) {
-            log_audit_action(null, 'promo.status_toggled', 'promo_code', $promoId);
+            log_audit_action(null, 'promo.used', 'promo_code', $promoId);
         }
         return $ok;
     } catch (\PDOException $e) {
         error_log('increment_promo_usage error: ' . $e->getMessage());
+        return false;
+    }
+}
+
+/**
+ * Decrement promo code usage counter safely on booking cancellation/expiry
+ *
+ * @param int $promoId
+ * @return bool
+ */
+function decrement_promo_usage(int $promoId): bool
+{
+    $pdo = get_db_connection();
+    if (!$pdo || $promoId <= 0) return true;
+
+    try {
+        $stmt = $pdo->prepare("UPDATE promo_codes SET times_used = GREATEST(0, times_used - 1) WHERE promo_id = :id AND times_used > 0");
+        $stmt->execute([':id' => $promoId]);
+        return true;
+    } catch (\PDOException $e) {
+        error_log('decrement_promo_usage error: ' . $e->getMessage());
         return false;
     }
 }

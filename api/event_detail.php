@@ -37,8 +37,12 @@ try {
         echo json_encode(['success' => true, 'event' => $event], JSON_PRETTY_PRINT);
         exit;
     }
+
+    http_response_code(404);
+    echo json_encode(['success' => false, 'error' => 'Event not found.'], JSON_PRETTY_PRINT);
+    exit;
 } catch (Exception $e) {
-    // Graceful fallback
+    // Graceful fallback only when DB is unreachable
 }
 
 // Fallback response for testing

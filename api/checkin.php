@@ -69,6 +69,16 @@ if ($method === 'POST') {
         $input = $_POST;
     }
 
+    if (!verify_csrf_token($input['csrf_token'] ?? null)) {
+        http_response_code(403);
+        echo json_encode([
+            'success' => false,
+            'result'  => 'FORBIDDEN',
+            'message' => 'Invalid or missing CSRF token.'
+        ]);
+        exit;
+    }
+
     $token   = trim($input['token'] ?? '');
     $eventId = isset($input['event_id']) && (int)$input['event_id'] > 0 ? (int)$input['event_id'] : null;
 
@@ -82,15 +92,30 @@ if ($method === 'POST') {
         exit;
     }
 
-    // If eventId provided, verify organizer permission
-    if ($eventId !== null && $currentUser['role'] === 'organizer' && !can_manage_event($eventId)) {
-        http_response_code(403);
-        echo json_encode([
-            'success' => false,
-            'result'  => 'FORBIDDEN',
-            'message' => 'You do not have permission to check in attendees for this event.'
-        ]);
-        exit;
+    // Verify organizer permission for explicit event_id or inferred ticket event_id
+    if ($currentUser['role'] === 'organizer') {
+        if ($eventId !== null) {
+            if (!can_manage_event($eventId)) {
+                http_response_code(403);
+                echo json_encode([
+                    'success' => false,
+                    'result'  => 'FORBIDDEN',
+                    'message' => 'You do not have permission to check in attendees for this event.'
+                ]);
+                exit;
+            }
+        } else {
+            $ticketLookup = get_ticket_by_token($token);
+            if ($ticketLookup && !can_manage_event((int)$ticketLookup['event_id'])) {
+                http_response_code(403);
+                echo json_encode([
+                    'success' => false,
+                    'result'  => 'FORBIDDEN',
+                    'message' => 'You do not have permission to check in attendees for this event.'
+                ]);
+                exit;
+            }
+        }
     }
 
     // Process check-in (BR-16)

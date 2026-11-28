@@ -55,6 +55,12 @@ if ($method === 'POST') {
         $input = $_POST;
     }
 
+    if (!verify_csrf_token($input['csrf_token'] ?? null)) {
+        http_response_code(403);
+        echo json_encode(['success' => false, 'error' => 'Invalid or missing CSRF token.']);
+        exit;
+    }
+
     $action = trim($input['action'] ?? 'submit');
 
     // Action A: Submit Review (FR-REV-001)

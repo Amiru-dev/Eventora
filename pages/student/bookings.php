@@ -40,8 +40,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $bookings = get_student_bookings($userId);
 
-// Fallback sample bookings if database is not populated
-if (empty($bookings)) {
+// Fallback sample bookings only if DB is offline
+if (!get_db_connection() && empty($bookings)) {
     $bookings = [
         [
             'booking_id'      => 1,
@@ -169,7 +169,7 @@ include __DIR__ . '/../../templates/header.php';
                                             <?php endif; ?>
 
                                             <!-- Cancel Button (FR-BKG-008) -->
-                                            <?php if ($b['status'] !== 'cancelled' && strtotime($b['start_date']) > time()): ?>
+                                            <?php if (!in_array($b['status'], ['cancelled', 'expired'], true) && strtotime($b['start_date']) > time()): ?>
                                                 <button type="button" class="btn btn-outline-danger" data-bs-toggle="modal" data-bs-target="#cancelModal-<?php echo (int)$b['booking_id']; ?>" title="Cancel Booking">
                                                     <i class="bi bi-x-circle"></i>
                                                 </button>

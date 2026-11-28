@@ -85,7 +85,7 @@ function calculate_booking_price(float $unitPrice, int $seats, ?string $promoCod
                     if ($userId && $promo['per_user_limit'] !== null) {
                         $userUsageStmt = $pdo->prepare("
                             SELECT COUNT(*) FROM bookings
-                            WHERE user_id = :uid AND promo_code_id = :pid AND status != 'cancelled'
+                            WHERE user_id = :uid AND promo_code_id = :pid AND status IN ('confirmed', 'pending_payment')
                         ");
                         $userUsageStmt->execute([':uid' => $userId, ':pid' => $promo['promo_id']]);
                         $timesUsedByUser = (int)$userUsageStmt->fetchColumn();
@@ -230,6 +230,10 @@ function create_booking(int $userId, int $eventId, int $seats, ?string $promoCod
         $unitPrice = (float)$event['price'];
         $pricing = calculate_booking_price($unitPrice, $seats, $promoCode, $userId);
 
+        if (!empty($promoCode) && !empty($pricing['promo_error'])) {
+            return ['success' => false, 'error' => $pricing['promo_error']];
+        }
+
         $subtotal       = $pricing['subtotal'];
         $discountType   = $pricing['discount_type'];
         $discountAmount = $pricing['discount_amount'];
@@ -351,9 +355,19 @@ function create_booking(int $userId, int $eventId, int $seats, ?string $promoCod
             ]);
         }
 
-        // Increment promo code usage if applied
+        // Increment promo code usage atomically if applied (respecting total_use_limit)
         if ($promoId) {
-            $pdo->prepare("UPDATE promo_codes SET times_used = times_used + 1 WHERE promo_id = :pid")->execute([':pid' => $promoId]);
+            $promoUpd = $pdo->prepare("
+                UPDATE promo_codes
+                SET times_used = times_used + 1
+                WHERE promo_id = :pid
+                  AND (total_use_limit IS NULL OR times_used < total_use_limit)
+            ");
+            $promoUpd->execute([':pid' => $promoId]);
+            if ($promoUpd->rowCount() === 0) {
+                $pdo->rollBack();
+                return ['success' => false, 'error' => 'The promo code has reached its usage limit. Please try again without it.'];
+            }
         }
 
         $pdo->commit();
@@ -493,38 +507,51 @@ function cancel_booking(int $bookingId, int $userId): array
     try {
         $pdo = getDBConnection();
 
+        $pdo->beginTransaction();
+
         $stmt = $pdo->prepare("
             SELECT b.*, e.start_date
             FROM bookings b
             JOIN events e ON b.event_id = e.event_id
             WHERE b.booking_id = :bid AND b.user_id = :uid
             LIMIT 1
+            FOR UPDATE
         ");
         $stmt->execute([':bid' => $bookingId, ':uid' => $userId]);
         $booking = $stmt->fetch();
 
         if (!$booking) {
+            $pdo->rollBack();
             return ['success' => false, 'error' => 'Booking not found or access denied.'];
         }
 
         if ($booking['status'] === 'cancelled') {
+            $pdo->rollBack();
             return ['success' => false, 'error' => 'This booking has already been cancelled.'];
+        }
+
+        if (!in_array($booking['status'], ['confirmed', 'pending_payment'], true)) {
+            $pdo->rollBack();
+            return ['success' => false, 'error' => 'Expired or inactive bookings cannot be cancelled.'];
         }
 
         // Cannot cancel past events (FR-BKG-008, BR-18)
         if (strtotime($booking['start_date']) <= time()) {
+            $pdo->rollBack();
             return ['success' => false, 'error' => 'Cannot cancel a booking for an event that has already started.'];
         }
 
-        $pdo->beginTransaction();
-
-        // 1. Update booking status
+        // 1. Update booking status conditionally
         $cancelStmt = $pdo->prepare("
             UPDATE bookings
             SET status = 'cancelled', cancelled_at = NOW()
-            WHERE booking_id = :bid
+            WHERE booking_id = :bid AND status IN ('confirmed', 'pending_payment')
         ");
         $cancelStmt->execute([':bid' => $bookingId]);
+        if ($cancelStmt->rowCount() === 0) {
+            $pdo->rollBack();
+            return ['success' => false, 'error' => 'Booking could not be cancelled.'];
+        }
 
         // 2. Cancel active tickets
         $tktCancel = $pdo->prepare("
@@ -534,7 +561,21 @@ function cancel_booking(int $bookingId, int $userId): array
         ");
         $tktCancel->execute([':bid' => $bookingId]);
 
-        // 3. Release capacity transactionally (FR-BKG-008)
+        // 3. Cancel pending payment attempts if any
+        $payCancel = $pdo->prepare("
+            UPDATE payments
+            SET status = 'cancelled', updated_at = NOW()
+            WHERE booking_id = :bid AND status = 'pending'
+        ");
+        $payCancel->execute([':bid' => $bookingId]);
+
+        // 4. Decrement promo code usage if one was applied
+        if (!empty($booking['promo_code_id'])) {
+            $pdo->prepare("UPDATE promo_codes SET times_used = GREATEST(0, times_used - 1) WHERE promo_id = :pid AND times_used > 0")
+                ->execute([':pid' => (int)$booking['promo_code_id']]);
+        }
+
+        // 5. Release capacity transactionally (FR-BKG-008)
         $relCap = $pdo->prepare("
             UPDATE events
             SET seats_available = seats_available + :seats, updated_at = NOW()
@@ -580,29 +621,54 @@ function expire_abandoned_seat_holds(): int
 
         // Find expired pending-payment bookings
         $stmt = $pdo->prepare("
-            SELECT booking_id, event_id, seats
+            SELECT booking_id
             FROM bookings
             WHERE status = 'pending_payment' AND hold_expires_at IS NOT NULL AND hold_expires_at < :now
         ");
         $stmt->execute([':now' => $now]);
-        $expiredList = $stmt->fetchAll();
+        $expiredIds = $stmt->fetchAll(\PDO::FETCH_COLUMN);
 
-        foreach ($expiredList as $item) {
+        foreach ($expiredIds as $bid) {
             $pdo->beginTransaction();
 
+            $lockStmt = $pdo->prepare("
+                SELECT booking_id, event_id, seats, promo_code_id
+                FROM bookings
+                WHERE booking_id = :bid AND status = 'pending_payment' AND hold_expires_at IS NOT NULL AND hold_expires_at < :now
+                FOR UPDATE
+            ");
+            $lockStmt->execute([':bid' => (int)$bid, ':now' => $now]);
+            $item = $lockStmt->fetch();
+
+            if (!$item) {
+                $pdo->rollBack();
+                continue;
+            }
+
             // Mark booking as expired
-            $upd = $pdo->prepare("UPDATE bookings SET status = 'expired' WHERE booking_id = :bid");
+            $upd = $pdo->prepare("UPDATE bookings SET status = 'expired' WHERE booking_id = :bid AND status = 'pending_payment'");
             $upd->execute([':bid' => $item['booking_id']]);
 
+            if ($upd->rowCount() === 0) {
+                $pdo->rollBack();
+                continue;
+            }
+
             // Release held capacity
-            $rel = $pdo->prepare("UPDATE events SET seats_available = seats_available + :seats WHERE event_id = :eid");
+            $rel = $pdo->prepare("UPDATE events SET seats_available = seats_available + :seats, updated_at = NOW() WHERE event_id = :eid");
             $rel->execute([
                 ':seats' => (int)$item['seats'],
                 ':eid'   => (int)$item['event_id']
             ]);
 
+            // Decrement promo code usage if one was held
+            if (!empty($item['promo_code_id'])) {
+                $pdo->prepare("UPDATE promo_codes SET times_used = GREATEST(0, times_used - 1) WHERE promo_id = :pid AND times_used > 0")
+                    ->execute([':pid' => (int)$item['promo_code_id']]);
+            }
+
             // Mark payment as failed / expired
-            $pUpd = $pdo->prepare("UPDATE payments SET status = 'failed' WHERE booking_id = :bid AND status = 'pending'");
+            $pUpd = $pdo->prepare("UPDATE payments SET status = 'failed', updated_at = NOW() WHERE booking_id = :bid AND status = 'pending'");
             $pUpd->execute([':bid' => $item['booking_id']]);
 
             $pdo->commit();

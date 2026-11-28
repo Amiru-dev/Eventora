@@ -18,7 +18,7 @@ $orgActive = 'dashboard';
 $currentUser = current_user();
 $orgProfile = get_organizer_profile((int)$currentUser['user_id']);
 $orgProfileId = (int)($orgProfile['profile_id'] ?? 0);
-$orgName = $orgProfile['organization_name'] ?? 'Organizer Hub';
+$orgName = $orgProfile['organization'] ?? 'Organizer Hub';
 
 // Fetch Organizer Dashboard KPIs (FR-REP-002)
 $kpis = get_organizer_dashboard_kpis($orgProfileId);
@@ -164,8 +164,6 @@ include __DIR__ . '/../../templates/header.php';
                                                 <span class="badge badge-status badge-published">Published</span>
                                             <?php elseif ($evt['status'] === 'pending_approval'): ?>
                                                 <span class="badge badge-status badge-pending">Pending Review</span>
-                                            <?php elseif ($evt['status'] === 'completed'): ?>
-                                                <span class="badge badge-status badge-confirmed">Completed</span>
                                             <?php else: ?>
                                                 <span class="badge badge-status badge-draft"><?php echo e(ucfirst($evt['status'])); ?></span>
                                             <?php endif; ?>
@@ -175,7 +173,7 @@ include __DIR__ . '/../../templates/header.php';
                                                 <a href="event_form.php?id=<?php echo $evt['event_id']; ?>" class="btn btn-outline-secondary" title="Edit Event">
                                                     <i class="bi bi-pencil"></i>
                                                 </a>
-                                                <a href="checkin.php?event=<?php echo $evt['event_id']; ?>" class="btn btn-outline-primary" title="Check-in Scanner">
+                                                <a href="checkin.php?event_id=<?php echo $evt['event_id']; ?>" class="btn btn-outline-primary" title="Check-in Scanner">
                                                     <i class="bi bi-qr-code-scan"></i>
                                                 </a>
                                                 <a href="<?php echo APP_URL; ?>/pages/reports/export.php?type=attendees&event_id=<?php echo $evt['event_id']; ?>" class="btn btn-outline-success" title="Download Attendee Roster CSV">

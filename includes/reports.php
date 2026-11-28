@@ -102,7 +102,7 @@ function get_admin_dashboard_kpis(): array
             FROM events 
             GROUP BY status
         ");
-        $eventCounts = ['published' => 0, 'draft' => 0, 'pending_approval' => 0, 'cancelled' => 0, 'completed' => 0];
+        $eventCounts = ['published' => 0, 'draft' => 0, 'pending_approval' => 0, 'suspended' => 0, 'cancelled' => 0];
         while ($row = $evtStmt->fetch()) {
             $eventCounts[$row['status']] = (int)$row['count'];
         }
@@ -404,8 +404,8 @@ function export_bookings_csv(?int $organizerId = null): void
         }
     }
 
-    if (empty($rows)) {
-        // Fallback mock export
+    if (!$pdo && empty($rows)) {
+        // Fallback mock export only when DB is unavailable
         $rows = [
             [
                 'booking_ref'     => 'EVT-2026-9481',
@@ -480,7 +480,7 @@ function export_attendees_csv(int $eventId): void
         }
     }
 
-    if (empty($rows)) {
+    if (!$pdo && empty($rows)) {
         $rows = [
             [
                 'booking_ref'   => 'EVT-2026-9481',

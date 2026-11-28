@@ -55,8 +55,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $statusFilter = $_GET['status'] ?? 'all';
 $organizers = get_all_organizers($statusFilter);
 
-// Fallback dataset if database is empty
-if (empty($organizers)) {
+// Fallback dataset only if DB is offline
+if (!get_db_connection() && empty($organizers)) {
     $organizers = [
         [
             'profile_id'       => 1,

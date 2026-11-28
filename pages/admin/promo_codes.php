@@ -14,7 +14,10 @@ $currentUser = current_user();
 
 // Handle Admin POST Actions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    verify_csrf();
+    if (!verify_csrf()) {
+        set_flash('danger', 'Invalid or expired security token. Please try again.');
+        redirect(APP_URL . '/pages/admin/promo_codes.php');
+    }
     $action = trim($_POST['action'] ?? '');
     $promoId = (int)($_POST['promo_id'] ?? 0);
 
@@ -23,14 +26,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($result['success']) {
             set_flash('success', "Promo code '" . strtoupper(trim($_POST['code'])) . "' created successfully!");
         } else {
-            set_flash('error', $result['error'] ?? 'Could not create promo code.');
+            set_flash('danger', $result['error'] ?? 'Could not create promo code.');
         }
     } elseif ($action === 'toggle' && $promoId > 0) {
         $ok = toggle_promo_status($promoId);
         if ($ok) {
             set_flash('success', 'Promo code status updated.');
         } else {
-            set_flash('error', 'Could not update promo code status.');
+            set_flash('danger', 'Could not update promo code status.');
         }
     } elseif ($action === 'delete' && $promoId > 0) {
         $result = delete_promo_code($promoId);
@@ -41,7 +44,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 set_flash('success', 'Promo code deleted successfully.');
             }
         } else {
-            set_flash('error', $result['error'] ?? 'Could not delete promo code.');
+            set_flash('danger', $result['error'] ?? 'Could not delete promo code.');
         }
     }
 
@@ -191,7 +194,7 @@ include __DIR__ . '/../../templates/header.php';
 <div class="modal fade" id="newPromoModal" tabindex="-1" aria-labelledby="newPromoModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
-            <form action="promo_codes.php" method="POST">
+            <form id="createPromoForm" action="promo_codes.php" method="POST">
                 <?php echo csrf_field(); ?>
                 <input type="hidden" name="action" value="create">
 

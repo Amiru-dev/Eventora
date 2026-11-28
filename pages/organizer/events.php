@@ -21,8 +21,8 @@ $organizerProfileId = (int)($user['profile_id'] ?? 0);
 // Fetch owned events (FR-ORG-005)
 $events = get_events_by_organizer($organizerProfileId);
 
-// Fallback to sample events if database not populated
-if (empty($events)) {
+// Fallback to sample events only if DB is offline
+if (!get_db_connection() && empty($events)) {
     $events = [
         [
             'event_id'         => 1,
@@ -133,7 +133,7 @@ include __DIR__ . '/../../templates/header.php';
                                             <a href="event_form.php?id=<?php echo (int)$ev['event_id']; ?>" class="btn btn-outline-secondary" title="Edit Event Details">
                                                 <i class="bi bi-pencil"></i>
                                             </a>
-                                            <a href="checkin.php?event=<?php echo (int)$ev['event_id']; ?>" class="btn btn-outline-primary" title="Launch Venue Check-in">
+                                            <a href="checkin.php?event_id=<?php echo (int)$ev['event_id']; ?>" class="btn btn-outline-primary" title="Launch Venue Check-in">
                                                 <i class="bi bi-qr-code-scan"></i>
                                             </a>
                                         </div>

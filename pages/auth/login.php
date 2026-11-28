@@ -30,7 +30,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $loginResult = login_user($email, $password);
         if ($loginResult['success']) {
             $user = $loginResult['user'];
-            set_flash_message('success', 'Signed in successfully as ' . e($user['name']) . '.');
+            set_flash_message('success', 'Signed in successfully as ' . $user['name'] . '.');
 
             // If a specific return URL was requested, route there safely
             if (!empty($returnUrl) && strpos($returnUrl, 'http') === false) {

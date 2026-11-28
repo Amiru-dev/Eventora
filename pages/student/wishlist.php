@@ -14,16 +14,32 @@ require_role('student');
 $currentUser = current_user();
 $userId = (int)$currentUser['user_id'];
 
-// Handle POST: Remove from wishlist
+// Handle POST: Add or Remove from wishlist
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    verify_csrf();
+    if (!verify_csrf()) {
+        set_flash('danger', 'Invalid or expired security token. Please try again.');
+        redirect(APP_URL . '/pages/student/wishlist.php');
+    }
+    $action  = trim($_POST['action'] ?? '');
     $eventId = (int)($_POST['event_id'] ?? 0);
-    if ($eventId > 0 && $_POST['action'] === 'remove') {
+    if ($eventId > 0 && $action === 'add') {
+        $existingIds = array_map('intval', get_wishlisted_event_ids($userId));
+        if (in_array($eventId, $existingIds, true)) {
+            set_flash('info', 'This event is already in your wishlist.');
+        } else {
+            $res = toggle_wishlist($userId, $eventId);
+            if ($res['success']) {
+                set_flash('success', 'Event saved to your wishlist.');
+            } else {
+                set_flash('danger', $res['error'] ?? 'Could not add event to wishlist.');
+            }
+        }
+    } elseif ($eventId > 0 && $action === 'remove') {
         $ok = remove_from_wishlist($userId, $eventId);
         if ($ok) {
             set_flash('success', 'Event removed from your wishlist.');
         } else {
-            set_flash('error', 'Could not remove event from wishlist.');
+            set_flash('danger', 'Could not remove event from wishlist.');
         }
     }
     redirect(APP_URL . '/pages/student/wishlist.php');
