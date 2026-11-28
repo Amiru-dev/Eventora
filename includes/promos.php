@@ -22,7 +22,7 @@ function get_promo_codes(bool $activeOnly = false): array
 {
     $pdo = get_db_connection();
     if (!$pdo) {
-        return get_mock_promo_codes($activeOnly);
+        return []; // No DB — return empty list
     }
 
     try {
@@ -56,12 +56,7 @@ function get_promo_code_by_id(int $promoId): ?array
 {
     $pdo = get_db_connection();
     if (!$pdo) {
-        foreach (get_mock_promo_codes() as $p) {
-            if ((int)$p['promo_id'] === $promoId) {
-                return $p;
-            }
-        }
-        return null;
+        return null; // No DB — cannot look up promo by ID
     }
 
     try {
@@ -90,12 +85,7 @@ function get_promo_code_by_code(string $code): ?array
 
     $pdo = get_db_connection();
     if (!$pdo) {
-        foreach (get_mock_promo_codes() as $p) {
-            if (strtoupper($p['code']) === $code) {
-                return $p;
-            }
-        }
-        return null;
+        return null; // No DB — cannot validate promo code
     }
 
     try {

@@ -188,7 +188,7 @@ function get_event_reviews(int $eventId, bool $visibleOnly = true): array
 {
     $pdo = get_db_connection();
     if (!$pdo) {
-        return get_mock_event_reviews($eventId);
+        return []; // No DB — return empty reviews
     }
 
     try {

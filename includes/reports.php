@@ -77,7 +77,21 @@ function get_admin_dashboard_kpis(): array
 {
     $pdo = get_db_connection();
     if (!$pdo) {
-        return get_mock_admin_dashboard_kpis();
+        return [
+            'total_revenue'         => 0.0,
+            'confirmed_bookings'    => 0,
+            'pending_bookings'      => 0,
+            'cancelled_bookings'    => 0,
+            'published_events'      => 0,
+            'pending_events'        => 0,
+            'pending_organizers'    => 0,
+            'waitlist_count'        => 0,
+            'global_checkin_rate'   => 0.0,
+            'total_checked_in'      => 0,
+            'total_tickets'         => 0,
+            'category_distribution' => [],
+            'recent_transactions'   => []
+        ];
     }
 
     try {
@@ -167,7 +181,21 @@ function get_admin_dashboard_kpis(): array
 
     } catch (\PDOException $e) {
         error_log('get_admin_dashboard_kpis error: ' . $e->getMessage());
-        return get_mock_admin_dashboard_kpis();
+        return [
+            'total_revenue'         => 0.0,
+            'confirmed_bookings'    => 0,
+            'pending_bookings'      => 0,
+            'cancelled_bookings'    => 0,
+            'published_events'      => 0,
+            'pending_events'        => 0,
+            'pending_organizers'    => 0,
+            'waitlist_count'        => 0,
+            'global_checkin_rate'   => 0.0,
+            'total_checked_in'      => 0,
+            'total_tickets'         => 0,
+            'category_distribution' => [],
+            'recent_transactions'   => []
+        ];
     }
 }
 
@@ -182,7 +210,17 @@ function get_organizer_dashboard_kpis(int $organizerProfileId): array
 {
     $pdo = get_db_connection();
     if (!$pdo) {
-        return get_mock_organizer_dashboard_kpis();
+        return [
+            'total_events'       => 0,
+            'total_capacity'     => 0,
+            'seats_sold'         => 0,
+            'gross_revenue'      => 0.0,
+            'org_checkin_rate'   => 0.0,
+            'org_checked_in'     => 0,
+            'org_tickets'        => 0,
+            'events_performance' => [],
+            'recent_bookings'    => []
+        ];
     }
 
     try {
@@ -273,7 +311,17 @@ function get_organizer_dashboard_kpis(int $organizerProfileId): array
 
     } catch (\PDOException $e) {
         error_log('get_organizer_dashboard_kpis error: ' . $e->getMessage());
-        return get_mock_organizer_dashboard_kpis();
+        return [
+            'total_events'       => 0,
+            'total_capacity'     => 0,
+            'seats_sold'         => 0,
+            'gross_revenue'      => 0.0,
+            'org_checkin_rate'   => 0.0,
+            'org_checked_in'     => 0,
+            'org_tickets'        => 0,
+            'events_performance' => [],
+            'recent_bookings'    => []
+        ];
     }
 }
 
@@ -288,7 +336,14 @@ function get_student_dashboard_kpis(int $userId): array
 {
     $pdo = get_db_connection();
     if (!$pdo) {
-        return get_mock_student_dashboard_kpis();
+        return [
+            'active_bookings' => 0,
+            'total_spent'     => 0.0,
+            'wishlist_count'  => 0,
+            'waitlist_count'  => 0,
+            'next_event'      => null,
+            'recent_bookings' => []
+        ];
     }
 
     try {
@@ -354,7 +409,14 @@ function get_student_dashboard_kpis(int $userId): array
 
     } catch (\PDOException $e) {
         error_log('get_student_dashboard_kpis error: ' . $e->getMessage());
-        return get_mock_student_dashboard_kpis();
+        return [
+            'active_bookings' => 0,
+            'total_spent'     => 0.0,
+            'wishlist_count'  => 0,
+            'waitlist_count'  => 0,
+            'next_event'      => null,
+            'recent_bookings' => []
+        ];
     }
 }
 

@@ -187,7 +187,7 @@ function get_audit_logs(array $filters = [], int $limit = 50, int $offset = 0): 
 
     } catch (\PDOException $e) {
         error_log("get_audit_logs error: " . $e->getMessage());
-        return get_mock_audit_logs($filters, $limit, $offset);
+        return [];
     }
 }
 
@@ -201,7 +201,7 @@ function get_audit_log_count(array $filters = []): int
 {
     $pdo = get_db_connection();
     if (!$pdo) {
-        return count(get_mock_audit_logs($filters, 1000, 0));
+        return 0;
     }
 
     try {

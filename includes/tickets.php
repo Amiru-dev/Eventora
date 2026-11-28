@@ -34,7 +34,7 @@ function issue_booking_tickets(int $bookingId, int $eventId): string
 {
     $pdo = get_db_connection();
     if (!$pdo) {
-        return generate_ticket_token();
+        return '';
     }
 
     try {
@@ -80,7 +80,7 @@ function get_ticket_by_token(string $token): ?array
 
     $pdo = get_db_connection();
     if (!$pdo) {
-        return get_mock_ticket_by_token($token);
+        return null; // No DB — cannot safely verify any token
     }
 
     try {
@@ -130,7 +130,7 @@ function get_ticket_by_ref(string $bookingRef): ?array
 
     $pdo = get_db_connection();
     if (!$pdo) {
-        return get_mock_ticket_by_ref($bookingRef);
+        return null; // No DB — cannot safely look up booking reference
     }
 
     try {
@@ -186,7 +186,7 @@ function get_ticket_by_id(int $ticketId): ?array
 {
     $pdo = get_db_connection();
     if (!$pdo) {
-        return get_mock_ticket_by_id($ticketId);
+        return null; // No DB — cannot safely look up ticket by ID
     }
 
     try {
@@ -308,17 +308,10 @@ function verify_and_checkin_ticket(string $token, int $staffUserId, ?int $expect
     // Process Check-in (BR-16: Exactly once)
     $pdo = get_db_connection();
     if (!$pdo) {
-        // Fallback simulation for offline testing
         return [
-            'result'       => 'VALID',
-            'message'      => 'ENTRY APPROVED! Welcome to ' . ($ticket['event_title'] ?? 'the event') . '.',
-            'ticket'       => array_merge($ticket, ['ticket_status' => 'used']),
-            'attendee'     => [
-                'name'     => $ticket['student_name'] ?? 'Attendee',
-                'email'    => $ticket['student_email'] ?? '',
-                'seats'    => (int)($ticket['seats'] ?? 1)
-            ],
-            'checkin_time' => date('Y-m-d H:i:s')
+            'result'  => 'INVALID',
+            'message' => 'Database connection unavailable. Cannot process check-in.',
+            'ticket'  => null
         ];
     }
 
@@ -470,7 +463,7 @@ function get_event_attendees(int $eventId, string $search = ''): array
 {
     $pdo = get_db_connection();
     if (!$pdo) {
-        return get_mock_event_attendees($eventId, $search);
+        return []; // No DB — return empty attendee list
     }
 
     try {
@@ -524,7 +517,7 @@ function get_mock_ticket_by_token(string $token): ?array
         'TKT-5c8e2b1a9f0d4367'
     ];
 
-    if (!in_array($token, $knownTokens, true) && !str_starts_with($token, 'TKT-')) {
+    if (!in_array($token, $knownTokens, true)) {
         return null;
     }
 

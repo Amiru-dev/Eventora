@@ -108,7 +108,7 @@ function get_student_wishlist(int $userId): array
 {
     $pdo = get_db_connection();
     if (!$pdo) {
-        return get_mock_student_wishlist();
+        return []; // No DB — return empty wishlist
     }
 
     try {

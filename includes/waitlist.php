@@ -414,7 +414,7 @@ function get_student_waitlist(int $userId): array
 {
     $pdo = get_db_connection();
     if (!$pdo) {
-        return get_mock_student_waitlist();
+        return []; // No DB — return empty waitlist
     }
 
     try {
