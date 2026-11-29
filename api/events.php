@@ -163,7 +163,7 @@ try {
             'organizer_name'   => $row['organizer_name'],
             'description'      => $row['description'],
             'icon'             => get_category_icon($row['category']),
-            'image_url'        => $row['image_url']
+            'image_url'        => $row['image_url'] ? (preg_match('/^https?:\/\//i', $row['image_url']) ? $row['image_url'] : APP_URL . $row['image_url']) : null
         ];
     }
 } catch (Exception $e) {

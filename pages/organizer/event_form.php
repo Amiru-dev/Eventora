@@ -59,6 +59,11 @@ $formData = [
     'image_url'        => $event['image_url'] ?? ''
 ];
 
+// Convert relative image paths to full URLs for preview
+if (!empty($formData['image_url']) && !preg_match('/^https?:\/\//i', $formData['image_url'])) {
+    $formData['image_url'] = APP_URL . $formData['image_url'];
+}
+
 // Process Form Submission (POST)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!verify_csrf_token()) {
@@ -77,6 +82,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'description'      => $_POST['description'] ?? '',
             'image_url'        => $_POST['image_url'] ?? ''
         ];
+
+        // Handle image file upload (if provided)
+        $uploadResult = handle_image_upload('image_file', __DIR__ . '/../../uploads/events');
+        if ($uploadResult['error']) {
+            $errors[] = $uploadResult['error'];
+        } elseif ($uploadResult['success']) {
+            $postData['image_url'] = $uploadResult['path'];
+        }
 
         // Keep form filled with entered data on error
         $formData = array_merge($formData, $postData);
@@ -144,7 +157,7 @@ include __DIR__ . '/../../templates/header.php';
 
             <div class="card border-0 shadow-sm">
                 <div class="card-body p-4 p-md-5">
-                    <form id="eventForm" action="event_form.php<?php echo $isEdit ? '?id=' . $eventId : ''; ?>" method="POST" novalidate class="needs-validation">
+                    <form id="eventForm" action="event_form.php<?php echo $isEdit ? '?id=' . $eventId : ''; ?>" method="POST" enctype="multipart/form-data" novalidate class="needs-validation">
                         <!-- CSRF Protection (FR-VAL-003) -->
                         <?php echo csrf_field(); ?>
 
@@ -231,9 +244,19 @@ include __DIR__ . '/../../templates/header.php';
 
                         <!-- Event Image -->
                         <div class="mb-4">
-                            <label for="image_url" class="form-label">Event Image URL (Optional)</label>
-                            <input type="url" class="form-control" id="image_url" name="image_url" placeholder="https://example.com/event-image.jpg" value="<?php echo e($formData['image_url']); ?>">
-                            <div class="form-text small">Enter a public URL for the event banner image. Recommended size: 1200x400px.</div>
+                            <label for="image_url" class="form-label">Event Image (Optional)</label>
+                            <div class="row g-2">
+                                <div class="col-md-6">
+                                    <label for="image_file" class="form-label small text-muted">Upload Image File</label>
+                                    <input type="file" class="form-control" id="image_file" name="image_file" accept="image/jpeg,image/png,image/gif,image/webp">
+                                    <div class="form-text small">JPG, PNG, GIF or WebP. Max 5MB.</div>
+                                </div>
+                                <div class="col-md-6">
+                                    <label for="image_url" class="form-label small text-muted">Or Image URL</label>
+                                    <input type="url" class="form-control" id="image_url" name="image_url" placeholder="https://example.com/event-image.jpg" value="<?php echo e($formData['image_url']); ?>">
+                                    <div class="form-text small">Or paste a public image URL.</div>
+                                </div>
+                            </div>
                             <?php if (!empty($formData['image_url'])): ?>
                                 <div class="mt-2">
                                     <img src="<?php echo e($formData['image_url']); ?>" alt="Current event image" class="img-thumbnail" style="max-height: 200px;">

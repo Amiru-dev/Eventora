@@ -165,7 +165,7 @@ include __DIR__ . '/templates/header.php';
                     <article class="event-card" aria-labelledby="event-title-{{ event.event_id }}">
                         <!-- Card Media -->
                         <div class="event-card-img-wrapper">
-                            <img ng-if="event.image_url" ng-src="{{ event.image_url }}" alt="{{ event.title }}" class="event-card-image">
+                            <img ng-if="event.image_url" ng-src="{{ event.image_url.startsWith('http') ? event.image_url : '<?php echo APP_URL; ?>' + event.image_url }}" alt="{{ event.title }}" class="event-card-image">
                             <i ng-if="!event.image_url" class="bi {{ event.icon || 'bi-calendar-event' }}" aria-hidden="true"></i>
                             <span class="event-card-badge badge-category badge-{{ event.category | lowercase }}">
                                 {{ event.category }}

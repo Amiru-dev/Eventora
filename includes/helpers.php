@@ -266,3 +266,66 @@ function redirect(string $url): void
     header("Location: {$url}");
     exit;
 }
+
+/**
+ * Handle image file upload with validation
+ * 
+ * @param string $fieldName - Name of the file input field
+ * @param string $targetDir - Target directory for uploaded files
+ * @return array ['success' => bool, 'path' => string|null, 'error' => string|null]
+ */
+function handle_image_upload(string $fieldName, string $targetDir): array
+{
+    // Check if file was uploaded
+    if (!isset($_FILES[$fieldName]) || $_FILES[$fieldName]['error'] === UPLOAD_ERR_NO_FILE) {
+        return ['success' => false, 'path' => null, 'error' => null]; // No file uploaded, not an error
+    }
+
+    // Check for upload errors
+    if ($_FILES[$fieldName]['error'] !== UPLOAD_ERR_OK) {
+        return ['success' => false, 'path' => null, 'error' => 'File upload failed. Please try again.'];
+    }
+
+    $file = $_FILES[$fieldName];
+
+    // Validate file size (max 5MB)
+    $maxSize = 5 * 1024 * 1024; // 5MB
+    if ($file['size'] > $maxSize) {
+        return ['success' => false, 'path' => null, 'error' => 'File size exceeds 5MB limit.'];
+    }
+
+    // Validate MIME type
+    $allowedTypes = [
+        'image/jpeg' => 'jpg',
+        'image/png'  => 'png',
+        'image/gif'  => 'gif',
+        'image/webp' => 'webp'
+    ];
+
+    $finfo = finfo_open(FILEINFO_MIME_TYPE);
+    $mimeType = finfo_file($finfo, $file['tmp_name']);
+    finfo_close($finfo);
+
+    if (!isset($allowedTypes[$mimeType])) {
+        return ['success' => false, 'path' => null, 'error' => 'Invalid file type. Only JPG, PNG, GIF and WebP images are allowed.'];
+    }
+
+    // Create target directory if it doesn't exist
+    if (!is_dir($targetDir)) {
+        mkdir($targetDir, 0755, true);
+    }
+
+    // Generate unique filename
+    $extension = $allowedTypes[$mimeType];
+    $filename = uniqid('event_', true) . '.' . $extension;
+    $targetPath = $targetDir . '/' . $filename;
+
+    // Move uploaded file
+    if (move_uploaded_file($file['tmp_name'], $targetPath)) {
+        // Return relative path for storage in database
+        $relativePath = str_replace(__DIR__ . '/../', '', $targetPath);
+        return ['success' => true, 'path' => '/' . str_replace('\', '/', $relativePath), 'error' => null];
+    } else {
+        return ['success' => false, 'path' => null, 'error' => 'Failed to save uploaded file.'];
+    }
+}

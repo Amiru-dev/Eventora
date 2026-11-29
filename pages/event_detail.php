@@ -22,6 +22,12 @@ $reviewsList   = get_event_reviews($eventId);
 // Load event from database (must be published) or fallback mock only if DB is offline
 $dbEvent = get_event_by_id($eventId);
 if ($dbEvent && ($dbEvent['status'] ?? '') === 'published') {
+    // Convert relative image paths to full URLs
+    $imageUrl = $dbEvent['image_url'];
+    if (!empty($imageUrl) && !preg_match('/^https?:\/\//i', $imageUrl)) {
+        $imageUrl = APP_URL . $imageUrl;
+    }
+
     $event = [
         'id'               => (int)$dbEvent['event_id'],
         'title'            => $dbEvent['title'],
@@ -39,7 +45,7 @@ if ($dbEvent && ($dbEvent['status'] ?? '') === 'published') {
         'rating_avg'       => $ratingSummary['average_rating'],
         'rating_count'     => $ratingSummary['total_reviews'],
         'description'      => $dbEvent['description'],
-        'image_url'        => $dbEvent['image_url']
+        'image_url'        => $imageUrl
     ];
 } else {
     if (get_db_connection()) {
