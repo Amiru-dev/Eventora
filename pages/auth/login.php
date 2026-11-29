@@ -114,16 +114,6 @@ include __DIR__ . '/../../templates/header.php';
                         </div>
                     </form>
 
-                    <!-- Test Accounts Helper Box -->
-                    <div class="alert alert-light border mt-4 p-3 small">
-                        <strong class="d-block text-dark mb-1"><i class="bi bi-info-circle me-1 text-primary"></i> Assessment Test Credentials:</strong>
-                        <div class="text-muted">
-                            <div>• <strong>Admin:</strong> <code>admin@eventora.com</code> / <code>Admin@123</code></div>
-                            <div>• <strong>Student:</strong> <code>student@eventora.com</code> / <code>Student@123</code></div>
-                            <div>• <strong>Organizer:</strong> <code>organizer@eventora.com</code> / <code>Organizer@123</code></div>
-                        </div>
-                    </div>
-
                     <!-- Registration Links -->
                     <div class="text-center mt-4 pt-3 border-top small text-muted">
                         Don't have an account yet?
