@@ -108,11 +108,6 @@ $baseUrl = defined('APP_URL') ? APP_URL : '';
                     <?php endif; ?>
                 </ul>
 
-                <!-- Sandbox Badge (NFR-USA-002, FR-PAY-009) -->
-                <span class="badge bg-warning text-dark me-3 d-none d-md-inline-flex align-items-center gap-1" title="Payment gateway runs in test sandbox mode">
-                    <i class="bi bi-shield-lock" aria-hidden="true"></i> PayHere Sandbox
-                </span>
-
                 <!-- User Session Actions -->
                 <div class="d-flex align-items-center gap-2">
                     <?php if ($currentUser): ?>
