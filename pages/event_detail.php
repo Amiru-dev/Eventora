@@ -25,7 +25,7 @@ if ($dbEvent && ($dbEvent['status'] ?? '') === 'published') {
     // Convert relative image paths to full URLs
     $imageUrl = $dbEvent['image_url'];
     if (!empty($imageUrl) && !preg_match('/^https?:\/\//i', $imageUrl)) {
-        $imageUrl = APP_URL . $imageUrl;
+        $imageUrl = rtrim(APP_URL, '/') . '/' . ltrim($imageUrl, '/');
     }
 
     $event = [

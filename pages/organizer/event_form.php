@@ -61,7 +61,7 @@ $formData = [
 
 // Convert relative image paths to full URLs for preview
 if (!empty($formData['image_url']) && !preg_match('/^https?:\/\//i', $formData['image_url'])) {
-    $formData['image_url'] = APP_URL . $formData['image_url'];
+    $formData['image_url'] = rtrim(APP_URL, '/') . '/' . ltrim($formData['image_url'], '/');
 }
 
 // Process Form Submission (POST)

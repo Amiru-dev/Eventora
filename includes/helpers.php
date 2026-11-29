@@ -322,9 +322,13 @@ function handle_image_upload(string $fieldName, string $targetDir): array
 
     // Move uploaded file
     if (move_uploaded_file($file['tmp_name'], $targetPath)) {
-        // Return relative path for storage in database
-        $relativePath = str_replace(__DIR__ . '/../', '', $targetPath);
-        return ['success' => true, 'path' => '/' . str_replace('\\', '/', $relativePath), 'error' => null];
+        // Return relative path for storage in database (without leading slash)
+        $normalizedTarget = str_replace('\\', '/', realpath($targetPath) ?: $targetPath);
+        $normalizedRoot   = str_replace('\\', '/', realpath(ROOT_PATH) ?: ROOT_PATH);
+        $relativePath     = str_replace($normalizedRoot, '', $normalizedTarget);
+        // Remove leading slash if present
+        $relativePath = ltrim($relativePath, '/');
+        return ['success' => true, 'path' => $relativePath, 'error' => null];
     } else {
         return ['success' => false, 'path' => null, 'error' => 'Failed to save uploaded file.'];
     }
