@@ -213,9 +213,9 @@ include __DIR__ . '/templates/header.php';
                                     <span ng-if="event.is_sold_out">Sold Out (Waitlist Available)</span>
                                 </span>
                             </div>
-                            <span class="btn btn-outline-primary btn-sm position-relative z-2">
+                            <a ng-href="pages/event_detail.php?id={{ event.event_id }}" class="btn btn-outline-primary btn-sm position-relative z-2">
                                 Details & Book <i class="bi bi-arrow-right ms-1" aria-hidden="true"></i>
-                            </span>
+                            </a>
                         </div>
                     </article>
                 </div>
