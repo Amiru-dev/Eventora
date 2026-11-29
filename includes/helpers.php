@@ -324,7 +324,7 @@ function handle_image_upload(string $fieldName, string $targetDir): array
     if (move_uploaded_file($file['tmp_name'], $targetPath)) {
         // Return relative path for storage in database
         $relativePath = str_replace(__DIR__ . '/../', '', $targetPath);
-        return ['success' => true, 'path' => '/' . str_replace('\', '/', $relativePath), 'error' => null];
+        return ['success' => true, 'path' => '/' . str_replace('\\', '/', $relativePath), 'error' => null];
     } else {
         return ['success' => false, 'path' => null, 'error' => 'Failed to save uploaded file.'];
     }
