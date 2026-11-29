@@ -202,10 +202,10 @@ function process_payhere_notification(array $postData): array
             if ($bookingStatus !== 'pending_payment') {
                 $reAlloc = $pdo->prepare("
                     UPDATE events
-                    SET seats_available = seats_available - :seats, updated_at = NOW()
-                    WHERE event_id = :eid AND seats_available >= :seats AND status = 'published'
+                    SET seats_available = seats_available - :seats_dec, updated_at = NOW()
+                    WHERE event_id = :eid AND seats_available >= :seats_check AND status = 'published'
                 ");
-                $reAlloc->execute([':seats' => $seats, ':eid' => $eventId]);
+                $reAlloc->execute([':seats_dec' => $seats, ':seats_check' => $seats, ':eid' => $eventId]);
 
                 if ($reAlloc->rowCount() === 0) {
                     $updPay = $pdo->prepare("

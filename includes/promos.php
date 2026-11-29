@@ -248,10 +248,10 @@ function delete_promo_code(int $promoId): array
     try {
         // Check if referenced in bookings or used
         $checkStmt = $pdo->prepare("
-            SELECT times_used, (SELECT COUNT(*) FROM bookings WHERE promo_code_id = :id) AS booking_count
+            SELECT times_used, (SELECT COUNT(*) FROM bookings WHERE promo_code_id = :id_sub) AS booking_count
             FROM promo_codes WHERE promo_id = :id
         ");
-        $checkStmt->execute([':id' => $promoId]);
+        $checkStmt->execute([':id_sub' => $promoId, ':id' => $promoId]);
         $row = $checkStmt->fetch();
 
         if (!$row) {

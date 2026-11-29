@@ -245,14 +245,16 @@ function create_booking(int $userId, int $eventId, int $seats, ?string $promoCod
         $pdo->beginTransaction();
 
         // Atomic conditional decrement: prevents overselling under concurrent requests (FR-BKG-004, BR-02)
+        // Note: PDO with emulate_prepares=false requires unique named parameters per query.
         $capUpdate = $pdo->prepare("
             UPDATE events
-            SET seats_available = seats_available - :seats, updated_at = NOW()
-            WHERE event_id = :event_id AND seats_available >= :seats
+            SET seats_available = seats_available - :seats_dec, updated_at = NOW()
+            WHERE event_id = :event_id AND seats_available >= :seats_check
         ");
         $capUpdate->execute([
-            ':seats'    => $seats,
-            ':event_id' => $eventId
+            ':seats_dec'   => $seats,
+            ':seats_check' => $seats,
+            ':event_id'    => $eventId
         ]);
 
         if ($capUpdate->rowCount() === 0) {
