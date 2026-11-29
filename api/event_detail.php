@@ -64,6 +64,7 @@ echo json_encode([
         'organizer_bio'    => 'Official university computing society.',
         'max_per_student'  => 5,
         'waitlist_enabled' => 1,
-        'description'      => 'Hands-on practical session covering HTML5, CSS3 and JavaScript.'
+        'description'      => 'Hands-on practical session covering HTML5, CSS3 and JavaScript.',
+        'image_url'        => null
     ]
 ], JSON_PRETTY_PRINT);

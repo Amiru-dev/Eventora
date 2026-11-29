@@ -36,7 +36,8 @@ $fallbackEvents = [
         'max_per_student'  => 5,
         'organizer_name'   => 'NIIBS Tech Club',
         'description'      => 'Learn the basics of HTML, CSS and JavaScript in this hands-on workshop. Suitable for beginners with no prior coding experience.',
-        'icon'             => 'bi-code-slash'
+        'icon'             => 'bi-code-slash',
+        'image_url'        => null
     ],
     [
         'event_id'         => 2,
@@ -53,7 +54,8 @@ $fallbackEvents = [
         'max_per_student'  => 10,
         'organizer_name'   => 'Computing Faculty',
         'description'      => 'An introductory seminar on artificial intelligence and machine learning concepts, featuring guest speakers from the industry.',
-        'icon'             => 'bi-cpu'
+        'icon'             => 'bi-cpu',
+        'image_url'        => null
     ],
     [
         'event_id'         => 3,
@@ -70,7 +72,8 @@ $fallbackEvents = [
         'max_per_student'  => 10,
         'organizer_name'   => 'Sports Council',
         'description'      => 'Annual inter-faculty cricket tournament. Register your team and compete for the prestigious championship trophy.',
-        'icon'             => 'bi-trophy'
+        'icon'             => 'bi-trophy',
+        'image_url'        => null
     ],
     [
         'event_id'         => 4,
@@ -87,7 +90,8 @@ $fallbackEvents = [
         'max_per_student'  => 10,
         'organizer_name'   => 'Arts & Culture Club',
         'description'      => 'Celebrate diversity with musical performances, food stalls and traditional exhibitions from students across all faculties.',
-        'icon'             => 'bi-music-note-beamed'
+        'icon'             => 'bi-music-note-beamed',
+        'image_url'        => null
     ],
     [
         'event_id'         => 5,
@@ -104,7 +108,8 @@ $fallbackEvents = [
         'max_per_student'  => 4,
         'organizer_name'   => 'IEEE Student Branch',
         'description'      => 'A 24-hour hackathon where teams build software solutions for real-world campus problems. Cash prizes for top 3 teams.',
-        'icon'             => 'bi-laptop'
+        'icon'             => 'bi-laptop',
+        'image_url'        => null
     ],
     [
         'event_id'         => 6,
@@ -121,7 +126,8 @@ $fallbackEvents = [
         'max_per_student'  => 2,
         'organizer_name'   => 'Media Guild',
         'description'      => 'Master manual camera controls, lighting and street composition with professional mentor feedback.',
-        'icon'             => 'bi-camera'
+        'icon'             => 'bi-camera',
+        'image_url'        => null
     ]
 ];
 
@@ -156,7 +162,8 @@ try {
             'max_per_student'  => (int)$row['max_per_student'],
             'organizer_name'   => $row['organizer_name'],
             'description'      => $row['description'],
-            'icon'             => get_category_icon($row['category'])
+            'icon'             => get_category_icon($row['category']),
+            'image_url'        => $row['image_url']
         ];
     }
 } catch (Exception $e) {

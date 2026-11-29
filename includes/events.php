@@ -41,6 +41,7 @@ function create_event(int $organizerProfileId, array $data): array
     $maxPerStudent   = (int)($data['max_per_student'] ?? 5);
     $waitlistEnabled = !empty($data['waitlist_enabled']) ? 1 : 0;
     $description     = trim($data['description'] ?? '');
+    $imageUrl        = sanitize_input($data['image_url'] ?? '');
 
     // Server-side validations (FR-VAL-002)
     if (mb_strlen($title) < 5) {
@@ -96,11 +97,11 @@ function create_event(int $organizerProfileId, array $data): array
             INSERT INTO events (
                 organizer_id, title, description, category, venue,
                 start_date, end_date, price, capacity, seats_available,
-                status, waitlist_enabled, max_per_student, created_at
+                status, waitlist_enabled, max_per_student, image_url, created_at
             ) VALUES (
                 :organizer_id, :title, :description, :category, :venue,
                 :start_date, :end_date, :price, :capacity, :seats_available,
-                'pending_approval', :waitlist_enabled, :max_per_student, NOW()
+                'pending_approval', :waitlist_enabled, :max_per_student, :image_url, NOW()
             )
         ";
         $stmt = $pdo->prepare($sql);
@@ -116,7 +117,8 @@ function create_event(int $organizerProfileId, array $data): array
             ':capacity'         => $capacity,
             ':seats_available'  => $capacity, // Initially all seats are open
             ':waitlist_enabled' => $waitlistEnabled,
-            ':max_per_student'  => $maxPerStudent
+            ':max_per_student'  => $maxPerStudent,
+            ':image_url'        => $imageUrl
         ]);
 
         $eventId = (int)$pdo->lastInsertId();
@@ -181,6 +183,7 @@ function update_event(int $eventId, int $organizerProfileId, array $data, bool $
         $maxPerStudent   = isset($data['max_per_student']) ? (int)$data['max_per_student'] : (int)$current['max_per_student'];
         $waitlistEnabled = isset($data['waitlist_enabled']) ? (!empty($data['waitlist_enabled']) ? 1 : 0) : (int)$current['waitlist_enabled'];
         $description     = trim($data['description'] ?? $current['description']);
+        $imageUrl        = isset($data['image_url']) ? sanitize_input($data['image_url']) : $current['image_url'];
 
         // Server-side validation (FR-VAL-002)
         if (mb_strlen($title) < 5) {
@@ -235,6 +238,7 @@ function update_event(int $eventId, int $organizerProfileId, array $data, bool $
                 max_per_student = :max_per_student,
                 waitlist_enabled = :waitlist_enabled,
                 description = :description,
+                image_url = :image_url,
                 status = :status,
                 rejection_reason = :rejection_reason,
                 updated_at = NOW()
@@ -253,6 +257,7 @@ function update_event(int $eventId, int $organizerProfileId, array $data, bool $
             ':max_per_student'  => $maxPerStudent,
             ':waitlist_enabled' => $waitlistEnabled,
             ':description'      => $description,
+            ':image_url'        => $imageUrl,
             ':status'           => $newStatus,
             ':rejection_reason' => $rejectionReason,
             ':event_id'         => $eventId

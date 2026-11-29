@@ -38,7 +38,8 @@ if ($dbEvent && ($dbEvent['status'] ?? '') === 'published') {
         'waitlist_enabled' => (int)$dbEvent['waitlist_enabled'],
         'rating_avg'       => $ratingSummary['average_rating'],
         'rating_count'     => $ratingSummary['total_reviews'],
-        'description'      => $dbEvent['description']
+        'description'      => $dbEvent['description'],
+        'image_url'        => $dbEvent['image_url']
     ];
 } else {
     if (get_db_connection()) {
@@ -62,7 +63,8 @@ if ($dbEvent && ($dbEvent['status'] ?? '') === 'published') {
         'waitlist_enabled' => 1,
         'rating_avg'       => $ratingSummary['average_rating'],
         'rating_count'     => $ratingSummary['total_reviews'],
-        'description'      => "Kickstart your web development journey! In this intensive 3-hour practical session, students will learn semantic HTML5, modern CSS3 layout using Flexbox and Grid, along with foundational JavaScript interactivity. Each participant will build and style their own university portfolio page."
+        'description'      => "Kickstart your web development journey! In this intensive 3-hour practical session, students will learn semantic HTML5, modern CSS3 layout using Flexbox and Grid, along with foundational JavaScript interactivity. Each participant will build and style their own university portfolio page.",
+        'image_url'        => null
     ];
 }
 
@@ -159,7 +161,11 @@ include __DIR__ . '/../templates/header.php';
             <article class="card border-0 shadow-sm overflow-hidden mb-4">
                 <!-- Event Visual Header -->
                 <div class="event-card-img-wrapper" style="height: 260px;">
-                    <i class="bi bi-laptop display-1" aria-hidden="true"></i>
+                    <?php if (!empty($event['image_url'])): ?>
+                        <img src="<?php echo htmlspecialchars($event['image_url']); ?>" alt="<?php echo htmlspecialchars($event['title']); ?>" class="event-card-image">
+                    <?php else: ?>
+                        <i class="bi bi-laptop display-1" aria-hidden="true"></i>
+                    <?php endif; ?>
                     <span class="event-card-badge badge-category badge-<?php echo htmlspecialchars(strtolower(preg_replace('/[^a-z0-9]+/i', '-', $event['category']))); ?>">
                         <?php echo htmlspecialchars($event['category']); ?>
                     </span>

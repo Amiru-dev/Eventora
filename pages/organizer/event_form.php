@@ -55,7 +55,8 @@ $formData = [
     'capacity'         => $event['capacity'] ?? 50,
     'max_per_student'  => $event['max_per_student'] ?? 5,
     'waitlist_enabled' => $event ? (int)$event['waitlist_enabled'] : 1,
-    'description'      => $event['description'] ?? ''
+    'description'      => $event['description'] ?? '',
+    'image_url'        => $event['image_url'] ?? ''
 ];
 
 // Process Form Submission (POST)
@@ -73,7 +74,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'capacity'         => $_POST['capacity'] ?? 0,
             'max_per_student'  => $_POST['max_per_student'] ?? 5,
             'waitlist_enabled' => isset($_POST['waitlist_enabled']) ? 1 : 0,
-            'description'      => $_POST['description'] ?? ''
+            'description'      => $_POST['description'] ?? '',
+            'image_url'        => $_POST['image_url'] ?? ''
         ];
 
         // Keep form filled with entered data on error
@@ -225,6 +227,18 @@ include __DIR__ . '/../../templates/header.php';
                             <label for="description" class="form-label">Event Overview & Agenda</label>
                             <textarea class="form-control" id="description" name="description" rows="5" placeholder="Provide full session details, prerequisites, speaker background and agenda..." required><?php echo e($formData['description']); ?></textarea>
                             <div class="invalid-feedback">Event description is required (min 20 characters).</div>
+                        </div>
+
+                        <!-- Event Image -->
+                        <div class="mb-4">
+                            <label for="image_url" class="form-label">Event Image URL (Optional)</label>
+                            <input type="url" class="form-control" id="image_url" name="image_url" placeholder="https://example.com/event-image.jpg" value="<?php echo e($formData['image_url']); ?>">
+                            <div class="form-text small">Enter a public URL for the event banner image. Recommended size: 1200x400px.</div>
+                            <?php if (!empty($formData['image_url'])): ?>
+                                <div class="mt-2">
+                                    <img src="<?php echo e($formData['image_url']); ?>" alt="Current event image" class="img-thumbnail" style="max-height: 200px;">
+                                </div>
+                            <?php endif; ?>
                         </div>
 
                         <!-- Submit Buttons -->
