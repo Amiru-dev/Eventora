@@ -180,7 +180,7 @@ include __DIR__ . '/../../templates/header.php';
                                         </td>
                                         <td>
                                             <span class="badge <?php echo $badgeClass; ?> p-2 fw-medium">
-                                                <code><?php echo e($log['action']); ?></code>
+                                                <code class="text-reset"><?php echo e($log['action']); ?></code>
                                             </span>
                                         </td>
                                         <td>

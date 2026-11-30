@@ -32,6 +32,25 @@ if (!$booking) {
 
 $isConfirmed = ($booking['status'] === 'confirmed');
 $isPending   = ($booking['status'] === 'pending_payment');
+$isLocalhostSandbox = (
+    defined('PAYHERE_ENVIRONMENT')
+    && PAYHERE_ENVIRONMENT === 'sandbox'
+    && preg_match('/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i', APP_URL)
+);
+
+// Localhost sandbox fallback: PayHere servers cannot reach localhost notify_url
+if ($isPending && $isLocalhostSandbox && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['simulate_payment'])) {
+    if (verify_csrf_token()) {
+        $totalAmount = (float)$booking['total'];
+        $orderData   = get_or_create_payment_order((int)$booking['booking_id'], $totalAmount);
+        $simResult   = simulate_sandbox_payment_callback($orderData['order_ref'], $totalAmount, 2);
+        if ($simResult['success']) {
+            redirect(APP_URL . '/pages/payment/return.php?ref=' . urlencode($bookingRef));
+        } else {
+            set_flash_message('danger', $simResult['message']);
+        }
+    }
+}
 
 $pageTitle = 'Payment Status · ' . APP_NAME;
 $activePage = 'student_bookings';
@@ -84,6 +103,15 @@ include __DIR__ . '/../../templates/header.php';
                         </div>
 
                         <div class="d-grid gap-2">
+                            <?php if ($isLocalhostSandbox): ?>
+                                <form action="return.php?ref=<?php echo urlencode($booking['booking_ref']); ?>" method="POST" class="d-grid">
+                                    <?php echo csrf_field(); ?>
+                                    <input type="hidden" name="simulate_payment" value="1">
+                                    <button type="submit" class="btn btn-success">
+                                        <i class="bi bi-check2-circle me-1"></i> Verify Localhost Sandbox Payment
+                                    </button>
+                                </form>
+                            <?php endif; ?>
                             <a href="return.php?ref=<?php echo urlencode($booking['booking_ref']); ?>" class="btn btn-outline-primary">
                                 <i class="bi bi-arrow-clockwise me-1"></i> Check Status Again
                             </a>
