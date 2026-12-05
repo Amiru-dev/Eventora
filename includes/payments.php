@@ -52,18 +52,25 @@ function generate_payhere_hash(string $orderId, float $amount, string $currency 
  */
 function verify_payhere_signature(array $postData): bool
 {
-    $merchantId      = $postData['merchant_id'] ?? '';
-    $orderId         = $postData['order_id'] ?? '';
-    $payhereAmount   = $postData['payhere_amount'] ?? '';
-    $payhereCurrency = $postData['payhere_currency'] ?? '';
-    $statusCode      = $postData['status_code'] ?? '';
-    $md5sig          = $postData['md5sig'] ?? '';
+    $merchantId      = (string)($postData['merchant_id'] ?? '');
+    $orderId         = (string)($postData['order_id'] ?? '');
+    $payhereAmount   = (string)($postData['payhere_amount'] ?? '');
+    $payhereCurrency = (string)($postData['payhere_currency'] ?? '');
+    $statusCode      = (string)($postData['status_code'] ?? '');
+    $md5sig          = (string)($postData['md5sig'] ?? '');
 
-    if (empty($md5sig) || empty($orderId)) {
+    // Without real credentials, any MD5 comparison would be forgeable
+    // (md5('') is public knowledge). Refuse all callbacks instead.
+    if (!payhere_is_configured() || $md5sig === '' || $orderId === '') {
         return false;
     }
 
-    $secretHash = strtoupper(md5(PAYHERE_MERCHANT_SECRET));
+    // The callback must be for our own merchant account.
+    if (!hash_equals(PAYHERE_MERCHANT_ID, $merchantId)) {
+        return false;
+    }
+
+    $secretHash  = strtoupper(md5(PAYHERE_MERCHANT_SECRET));
     $computedSig = strtoupper(md5($merchantId . $orderId . $payhereAmount . $payhereCurrency . $statusCode . $secretHash));
 
     return hash_equals($computedSig, $md5sig);
@@ -75,26 +82,36 @@ function verify_payhere_signature(array $postData): bool
  * 
  * @param int $bookingId
  * @param float $amount
- * @return array ['order_ref' => string, 'payment_id' => int]
+ * @return array ['success' => bool, 'order_ref' => string, 'payment_id' => int, 'error' => string|null]
  */
 function get_or_create_payment_order(int $bookingId, float $amount): array
 {
+    $amount = round($amount, 2);
+
     try {
         $pdo = getDBConnection();
 
-        // Check if an existing pending payment attempt exists
+        // Reuse an existing pending attempt so retries keep the same order reference.
         $stmt = $pdo->prepare("
-            SELECT payment_id, order_ref, status FROM payments
+            SELECT payment_id, order_ref, status, amount FROM payments
             WHERE booking_id = :bid AND status = 'pending'
-            ORDER BY created_at DESC LIMIT 1
+            ORDER BY created_at DESC, payment_id DESC LIMIT 1
         ");
         $stmt->execute([':bid' => $bookingId]);
         $existing = $stmt->fetch();
 
         if ($existing) {
+            // Keep the gateway amount aligned with the authoritative booking total.
+            if (abs((float)$existing['amount'] - $amount) > 0.001) {
+                $upd = $pdo->prepare("UPDATE payments SET amount = :amt, updated_at = NOW() WHERE payment_id = :pid");
+                $upd->execute([':amt' => $amount, ':pid' => (int)$existing['payment_id']]);
+            }
+
             return [
+                'success'    => true,
                 'payment_id' => (int)$existing['payment_id'],
-                'order_ref'  => $existing['order_ref']
+                'order_ref'  => (string)$existing['order_ref'],
+                'error'      => null
             ];
         }
 
@@ -108,18 +125,24 @@ function get_or_create_payment_order(int $bookingId, float $amount): array
         $ins->execute([
             ':oref' => $orderRef,
             ':bid'  => $bookingId,
-            ':amt'  => round($amount, 2)
+            ':amt'  => $amount
         ]);
 
         return [
+            'success'    => true,
             'payment_id' => (int)$pdo->lastInsertId(),
-            'order_ref'  => $orderRef
+            'order_ref'  => $orderRef,
+            'error'      => null
         ];
     } catch (PDOException $e) {
         error_log("Payment order creation error: " . $e->getMessage());
+        // Never hand a fabricated order reference back to the caller: an
+        // unpersisted order can never be verified by a later IPN.
         return [
+            'success'    => false,
             'payment_id' => 0,
-            'order_ref'  => 'ORD-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(4)))
+            'order_ref'  => '',
+            'error'      => 'Could not create a payment order. Please try again.'
         ];
     }
 }
@@ -127,6 +150,13 @@ function get_or_create_payment_order(int $bookingId, float $amount): array
 /**
  * Idempotent PayHere Server Notification Processing
  * FR-PAY-004, FR-PAY-005, FR-PAY-006, FR-PAY-007, FR-PAY-008, BR-07, BR-19
+ * 
+ * PayHere status codes:
+ *   2  = success
+ *   0  = pending
+ *  -1  = cancelled
+ *  -2  = failed
+ *  -3  = chargeback
  * 
  * @param array $postData
  * @return array ['success' => bool, 'message' => string, 'http_code' => int]
@@ -139,22 +169,28 @@ function process_payhere_notification(array $postData): array
         return ['success' => false, 'message' => 'Invalid signature verification.', 'http_code' => 400];
     }
 
-    $orderRef        = $postData['order_id'];
-    $payhereTxRef    = $postData['payment_id'] ?? '';
-    $statusCode      = (int)($postData['status_code'] ?? -99);
-    $paidAmount      = (float)($postData['payhere_amount'] ?? 0.0);
-    $currency        = $postData['payhere_currency'] ?? 'LKR';
+    $orderRef     = (string)($postData['order_id'] ?? '');
+    $payhereTxRef = substr((string)($postData['payment_id'] ?? ''), 0, 100);
+    $statusCode   = (isset($postData['status_code']) && is_numeric($postData['status_code']))
+        ? (int)$postData['status_code']
+        : -99;
+    $paidAmount   = round((float)($postData['payhere_amount'] ?? 0.0), 2);
+    $currency     = strtoupper((string)($postData['payhere_currency'] ?? ''));
 
     try {
         $pdo = getDBConnection();
-
         $pdo->beginTransaction();
 
-        // 2. Lookup and lock payment & booking records to prevent concurrent callback/expiry races
+        // 2. Lock the payment, booking and event rows so callback/expiry/cancel
+        //    races cannot confirm or resurrect a stale booking.
         $stmt = $pdo->prepare("
-            SELECT p.*, b.booking_id, b.booking_ref, b.user_id, b.event_id, b.seats, b.promo_code_id, b.status as booking_status, b.total as booking_total
+            SELECT p.*,
+                   b.booking_id, b.booking_ref, b.user_id, b.event_id, b.seats,
+                   b.promo_code_id, b.status AS booking_status, b.total AS booking_total,
+                   e.status AS event_status, e.start_date AS event_start
             FROM payments p
             JOIN bookings b ON p.booking_id = b.booking_id
+            JOIN events e ON b.event_id = e.event_id
             WHERE p.order_ref = :oref
             LIMIT 1
             FOR UPDATE
@@ -167,29 +203,54 @@ function process_payhere_notification(array $postData): array
             return ['success' => false, 'message' => 'Order reference not found.', 'http_code' => 404];
         }
 
-        // 3. IDEMPOTENCY CHECK (FR-PAY-006): If already successfully confirmed, do nothing further!
-        if ($payment['status'] === 'success' && $payment['booking_status'] === 'confirmed') {
-            $pdo->commit();
-            return ['success' => true, 'message' => 'Duplicate notification ignored (idempotent confirmation).', 'http_code' => 200];
-        }
-
+        $paymentId     = (int)$payment['payment_id'];
         $bookingId     = (int)$payment['booking_id'];
         $bookingRef    = $payment['booking_ref'] ?? null;
-        $bookingStatus = $payment['booking_status'];
+        $bookingStatus = (string)$payment['booking_status'];
         $bookingTotal  = (float)$payment['booking_total'];
         $userId        = (int)$payment['user_id'];
         $eventId       = (int)$payment['event_id'];
         $seats         = (int)$payment['seats'];
         $promoCodeId   = !empty($payment['promo_code_id']) ? (int)$payment['promo_code_id'] : null;
+        $eventStatus   = (string)$payment['event_status'];
+        $eventStart    = (string)$payment['event_start'];
+        // An organizer edit temporarily moves a published event to
+        // pending_approval; bookings made before that edit must still be able
+        // to complete payment. Suspended/cancelled/archived events may not.
+        $eventIsOpen   = (in_array($eventStatus, ['published', 'pending_approval'], true)
+                          && strtotime($eventStart) > time());
 
+        // 3. IDEMPOTENCY (FR-PAY-006): a verified success is terminal for
+        //    duplicate success/pending/failure callbacks, but a chargeback
+        //    (-3) must still be allowed to reverse the booking.
+        if ($payment['status'] === 'success' && $statusCode !== -3) {
+            $pdo->commit();
+            return ['success' => true, 'message' => 'Duplicate notification ignored (idempotent confirmation).', 'http_code' => 200];
+        }
+
+        // 4. PENDING (status_code = 0): acknowledge without touching booking state.
+        if ($statusCode === 0) {
+            if ($payment['status'] === 'pending') {
+                $updPay = $pdo->prepare("
+                    UPDATE payments SET
+                        response_code = 0,
+                        hash_verified = 1,
+                        payhere_tx_ref = COALESCE(NULLIF(:txref, ''), payhere_tx_ref),
+                        updated_at = NOW()
+                    WHERE payment_id = :pid
+                ");
+                $updPay->execute([':txref' => $payhereTxRef, ':pid' => $paymentId]);
+            }
+            $pdo->commit();
+            return ['success' => true, 'message' => 'Pending payment notification recorded.', 'http_code' => 200];
+        }
+
+        // 5. SUCCESS (status_code = 2)
         if ($statusCode === 2) {
-            // =========================================================
-            // SUCCESSFUL PAYMENT (status_code = 2)
-            // =========================================================
-            // Verify paid amount and currency match authoritative booking total
-            if (strtoupper($currency) !== 'LKR' || abs($paidAmount - $bookingTotal) > 0.01) {
+            // Amount/currency must match the authoritative booking snapshot.
+            if ($currency !== 'LKR' || abs($paidAmount - $bookingTotal) > 0.01) {
                 $pdo->rollBack();
-                log_audit_action($userId, 'payment.amount_mismatch', 'payment', (int)$payment['payment_id'], [
+                log_audit_action($userId, 'payment.amount_mismatch', 'payment', $paymentId, [
                     'order_ref' => $orderRef,
                     'expected'  => $bookingTotal,
                     'received'  => $paidAmount,
@@ -198,59 +259,187 @@ function process_payhere_notification(array $postData): array
                 return ['success' => false, 'message' => 'Payment amount or currency mismatch.', 'http_code' => 400];
             }
 
-            // If booking hold had expired or been cancelled before IPN arrived, attempt safe seat re-allocation
-            if ($bookingStatus !== 'pending_payment') {
+            // A second successful attempt on an already-confirmed booking is a
+            // duplicate charge. Record it as refund-required, never re-confirm.
+            if ($bookingStatus === 'confirmed') {
+                $updPay = $pdo->prepare("
+                    UPDATE payments SET
+                        status = 'refunded',
+                        payhere_tx_ref = :txref,
+                        response_code = 2,
+                        hash_verified = 1,
+                        updated_at = NOW()
+                    WHERE payment_id = :pid
+                ");
+                $updPay->execute([':txref' => $payhereTxRef, ':pid' => $paymentId]);
+                $pdo->commit();
+                log_audit_action($userId, 'payment.duplicate_charge', 'payment', $paymentId, [
+                    'order_ref' => $orderRef,
+                    'booking_ref' => $bookingRef
+                ]);
+                return ['success' => true, 'message' => 'Duplicate charge recorded for refund.', 'http_code' => 200];
+            }
+
+            // A cancelled booking must never be resurrected by a late callback.
+            if ($bookingStatus === 'cancelled') {
+                $updPay = $pdo->prepare("
+                    UPDATE payments SET
+                        status = 'refunded',
+                        payhere_tx_ref = :txref,
+                        response_code = 2,
+                        hash_verified = 1,
+                        updated_at = NOW()
+                    WHERE payment_id = :pid
+                ");
+                $updPay->execute([':txref' => $payhereTxRef, ':pid' => $paymentId]);
+                $pdo->commit();
+                log_audit_action($userId, 'payment.late_after_cancel', 'payment', $paymentId, [
+                    'order_ref' => $orderRef,
+                    'booking_ref' => $bookingRef
+                ]);
+                return ['success' => true, 'message' => 'Booking was cancelled; payment recorded for refund.', 'http_code' => 200];
+            }
+
+            $seatsWereHeld = false;
+
+            if ($bookingStatus === 'expired') {
+                // Late success after the seat hold expired: only revive it if
+                // the event is still open and seats are genuinely available.
+                if (!$eventIsOpen) {
+                    $updPay = $pdo->prepare("
+                        UPDATE payments SET
+                            status = 'refunded',
+                            payhere_tx_ref = :txref,
+                            response_code = 2,
+                            hash_verified = 1,
+                            updated_at = NOW()
+                        WHERE payment_id = :pid
+                    ");
+                    $updPay->execute([':txref' => $payhereTxRef, ':pid' => $paymentId]);
+                    $pdo->commit();
+                    log_audit_action($userId, 'payment.late_event_closed', 'payment', $paymentId, [
+                        'order_ref' => $orderRef,
+                        'event_status' => $eventStatus
+                    ]);
+                    return ['success' => true, 'message' => 'Event is no longer open; payment recorded for refund.', 'http_code' => 200];
+                }
+
+                // Conditionally re-acquire the released seats.
                 $reAlloc = $pdo->prepare("
                     UPDATE events
                     SET seats_available = seats_available - :seats_dec, updated_at = NOW()
-                    WHERE event_id = :eid AND seats_available >= :seats_check AND status = 'published'
+                    WHERE event_id = :eid AND seats_available >= :seats_check
+                      AND status IN ('published', 'pending_approval')
                 ");
-                $reAlloc->execute([':seats_dec' => $seats, ':seats_check' => $seats, ':eid' => $eventId]);
+                $reAlloc->execute([
+                    ':seats_dec'   => $seats,
+                    ':seats_check' => $seats,
+                    ':eid'         => $eventId
+                ]);
 
                 if ($reAlloc->rowCount() === 0) {
                     $updPay = $pdo->prepare("
                         UPDATE payments SET
                             status = 'refunded',
                             payhere_tx_ref = :txref,
-                            response_code = :rcode,
+                            response_code = 2,
                             hash_verified = 1,
                             updated_at = NOW()
-                        WHERE order_ref = :oref
+                        WHERE payment_id = :pid
                     ");
-                    $updPay->execute([
-                        ':txref' => $payhereTxRef,
-                        ':rcode' => $statusCode,
-                        ':oref'  => $orderRef
-                    ]);
+                    $updPay->execute([':txref' => $payhereTxRef, ':pid' => $paymentId]);
                     $pdo->commit();
-                    log_audit_action($userId, 'payment.late_sold_out', 'payment', (int)$payment['payment_id'], [
+                    log_audit_action($userId, 'payment.late_sold_out', 'payment', $paymentId, [
                         'order_ref'      => $orderRef,
                         'booking_status' => $bookingStatus
                     ]);
-                    return ['success' => false, 'message' => 'Seat hold expired and event is now sold out.', 'http_code' => 409];
+                    return ['success' => true, 'message' => 'Seat hold expired and event is now sold out; payment recorded for refund.', 'http_code' => 200];
                 }
 
+                // Expiry released the promo usage; re-consume it for the revival.
                 if ($promoCodeId) {
                     $pdo->prepare("UPDATE promo_codes SET times_used = times_used + 1 WHERE promo_id = :pid")
                         ->execute([':pid' => $promoCodeId]);
                 }
+                $seatsWereHeld = true;
+            } elseif ($bookingStatus === 'pending_payment') {
+                // Seats were decremented when the booking was created and are
+                // still held by this booking; no extra capacity change needed.
+                if (!$eventIsOpen) {
+                    $cancel = $pdo->prepare("
+                        UPDATE bookings SET status = 'cancelled', cancelled_at = NOW()
+                        WHERE booking_id = :bid AND status = 'pending_payment'
+                    ");
+                    $cancel->execute([':bid' => $bookingId]);
+
+                    if ($cancel->rowCount() > 0) {
+                        $pdo->prepare("
+                            UPDATE events SET seats_available = LEAST(capacity, seats_available + :seats), updated_at = NOW()
+                            WHERE event_id = :eid
+                        ")->execute([':seats' => $seats, ':eid' => $eventId]);
+
+                        if ($promoCodeId) {
+                            $pdo->prepare("UPDATE promo_codes SET times_used = GREATEST(0, times_used - 1) WHERE promo_id = :pid AND times_used > 0")
+                                ->execute([':pid' => $promoCodeId]);
+                        }
+                    }
+
+                    $updPay = $pdo->prepare("
+                        UPDATE payments SET
+                            status = 'refunded',
+                            payhere_tx_ref = :txref,
+                            response_code = 2,
+                            hash_verified = 1,
+                            updated_at = NOW()
+                        WHERE payment_id = :pid
+                    ");
+                    $updPay->execute([':txref' => $payhereTxRef, ':pid' => $paymentId]);
+                    $pdo->commit();
+                    log_audit_action($userId, 'payment.event_unavailable', 'payment', $paymentId, [
+                        'order_ref' => $orderRef,
+                        'event_status' => $eventStatus
+                    ]);
+                    return ['success' => true, 'message' => 'Event is no longer accepting bookings; payment recorded for refund.', 'http_code' => 200];
+                }
+                $seatsWereHeld = true;
+            } else {
+                // Unknown/terminal booking state: never guess, refund instead.
+                $updPay = $pdo->prepare("
+                    UPDATE payments SET
+                        status = 'refunded',
+                        payhere_tx_ref = :txref,
+                        response_code = 2,
+                        hash_verified = 1,
+                        updated_at = NOW()
+                    WHERE payment_id = :pid
+                ");
+                $updPay->execute([':txref' => $payhereTxRef, ':pid' => $paymentId]);
+                $pdo->commit();
+                log_audit_action($userId, 'payment.unexpected_booking_state', 'payment', $paymentId, [
+                    'order_ref' => $orderRef,
+                    'booking_status' => $bookingStatus
+                ]);
+                return ['success' => true, 'message' => 'Unexpected booking state; payment recorded for refund.', 'http_code' => 200];
             }
+
+            if (!$seatsWereHeld) {
+                // Defensive: should be unreachable, but never confirm without a hold.
+                $pdo->rollBack();
+                return ['success' => false, 'message' => 'Seat hold could not be established.', 'http_code' => 409];
+            }
+
             // Update payment record (FR-PAY-007)
             $updPay = $pdo->prepare("
                 UPDATE payments SET
                     status = 'success',
                     payhere_tx_ref = :txref,
-                    response_code = :rcode,
+                    response_code = 2,
                     hash_verified = 1,
                     paid_at = NOW(),
                     updated_at = NOW()
-                WHERE order_ref = :oref
+                WHERE payment_id = :pid
             ");
-            $updPay->execute([
-                ':txref' => $payhereTxRef,
-                ':rcode' => $statusCode,
-                ':oref'  => $orderRef
-            ]);
+            $updPay->execute([':txref' => $payhereTxRef, ':pid' => $paymentId]);
 
             // Confirm booking and clear seat hold (FR-BKG-005, BR-07)
             $updBkg = $pdo->prepare("
@@ -262,10 +451,17 @@ function process_payhere_notification(array $postData): array
             ");
             $updBkg->execute([':bid' => $bookingId]);
 
-            // Issue unique opaque QR ticket token if not already issued (FR-TKT-001, NFR-SEC-007)
-            $tktCheck = $pdo->prepare("SELECT ticket_id FROM tickets WHERE booking_id = :bid LIMIT 1");
+            // Issue (or reactivate) the unique opaque QR ticket (FR-TKT-001, NFR-SEC-007)
+            $tktCheck = $pdo->prepare("SELECT ticket_id, status FROM tickets WHERE booking_id = :bid ORDER BY ticket_id ASC LIMIT 1");
             $tktCheck->execute([':bid' => $bookingId]);
-            if (!$tktCheck->fetch()) {
+            $ticket = $tktCheck->fetch();
+
+            if ($ticket) {
+                if ($ticket['status'] !== 'active') {
+                    $pdo->prepare("UPDATE tickets SET status = 'active' WHERE ticket_id = :tid")
+                        ->execute([':tid' => (int)$ticket['ticket_id']]);
+                }
+            } else {
                 $ticketToken = 'TKT-' . bin2hex(random_bytes(16));
                 $insTkt = $pdo->prepare("
                     INSERT INTO tickets (token, booking_id, event_id, status, created_at)
@@ -280,7 +476,7 @@ function process_payhere_notification(array $postData): array
 
             $pdo->commit();
 
-            log_audit_action($userId, 'payment.verified', 'payment', (int)$payment['payment_id'], [
+            log_audit_action($userId, 'payment.verified', 'payment', $paymentId, [
                 'order_ref'     => $orderRef,
                 'amount'        => $paidAmount,
                 'status'        => 'success',
@@ -299,75 +495,91 @@ function process_payhere_notification(array $postData): array
             }
 
             return ['success' => true, 'message' => 'Payment verified and booking confirmed.', 'http_code' => 200];
+        }
 
-        } else {
-            // =========================================================
-            // FAILED OR CANCELLED PAYMENT (status_code = -1 or -2)
-            // =========================================================
-            // Mark payment failed (FR-PAY-008)
-            $payStatus = ($statusCode === -1) ? 'cancelled' : 'failed';
-            $updPay = $pdo->prepare("
-                UPDATE payments SET
-                    status = :pstatus,
-                    response_code = :rcode,
-                    hash_verified = 1,
-                    updated_at = NOW()
-                WHERE order_ref = :oref
+        // 6. FAILED (-2), CANCELLED (-1), CHARGEBACK (-3) AND UNKNOWN CODES
+        $isChargeback = ($statusCode === -3);
+        $payStatus    = $isChargeback ? 'refunded' : (($statusCode === -1) ? 'cancelled' : 'failed');
+
+        $updPay = $pdo->prepare("
+            UPDATE payments SET
+                status = :pstatus,
+                payhere_tx_ref = COALESCE(NULLIF(:txref, ''), payhere_tx_ref),
+                response_code = :rcode,
+                hash_verified = 1,
+                updated_at = NOW()
+            WHERE payment_id = :pid
+        ");
+        $updPay->execute([
+            ':pstatus' => $payStatus,
+            ':txref'   => $payhereTxRef,
+            ':rcode'   => $statusCode,
+            ':pid'     => $paymentId
+        ]);
+
+        $releasedSeats = 0;
+        $shouldCancel  = false;
+        $expectedFrom  = null;
+
+        if ($isChargeback && $bookingStatus === 'confirmed') {
+            $shouldCancel = true;
+            $expectedFrom = 'confirmed';
+        } elseif (in_array($statusCode, [-1, -2], true) && $bookingStatus === 'pending_payment') {
+            $shouldCancel = true;
+            $expectedFrom = 'pending_payment';
+        }
+
+        if ($shouldCancel) {
+            $cancel = $pdo->prepare("
+                UPDATE bookings SET status = 'cancelled', cancelled_at = NOW()
+                WHERE booking_id = :bid AND status = :expected
             ");
-            $updPay->execute([
-                ':pstatus' => $payStatus,
-                ':rcode'   => $statusCode,
-                ':oref'    => $orderRef
-            ]);
+            $cancel->execute([':bid' => $bookingId, ':expected' => $expectedFrom]);
 
-            $seatsReleased = false;
-            // Only release seats & promo if booking is currently holding seats in pending_payment
-            if ($bookingStatus === 'pending_payment') {
-                $updBkg = $pdo->prepare("
-                    UPDATE bookings SET
-                        status = 'cancelled',
-                        cancelled_at = NOW()
-                    WHERE booking_id = :bid AND status = 'pending_payment'
-                ");
-                $updBkg->execute([':bid' => $bookingId]);
+            if ($cancel->rowCount() > 0) {
+                // Cancel any active ticket so a reversed payment cannot admit.
+                $pdo->prepare("UPDATE tickets SET status = 'cancelled' WHERE booking_id = :bid AND status = 'active'")
+                    ->execute([':bid' => $bookingId]);
 
-                if ($updBkg->rowCount() > 0) {
+                // Return capacity only while the event can still be booked.
+                if ($eventIsOpen) {
                     $relSeats = $pdo->prepare("
-                        UPDATE events SET
-                            seats_available = seats_available + :seats,
-                            updated_at = NOW()
+                        UPDATE events SET seats_available = LEAST(capacity, seats_available + :seats), updated_at = NOW()
                         WHERE event_id = :eid
                     ");
-                    $relSeats->execute([
-                        ':seats' => $seats,
-                        ':eid'   => $eventId
-                    ]);
+                    $relSeats->execute([':seats' => $seats, ':eid' => $eventId]);
+                    $releasedSeats = $seats;
+                }
 
-                    if ($promoCodeId) {
-                        $pdo->prepare("UPDATE promo_codes SET times_used = GREATEST(0, times_used - 1) WHERE promo_id = :pid AND times_used > 0")
-                            ->execute([':pid' => $promoCodeId]);
-                    }
-                    $seatsReleased = true;
+                if ($promoCodeId) {
+                    $pdo->prepare("UPDATE promo_codes SET times_used = GREATEST(0, times_used - 1) WHERE promo_id = :pid AND times_used > 0")
+                        ->execute([':pid' => $promoCodeId]);
                 }
             }
-
-            $pdo->commit();
-
-            // Offer released seats to FIFO waitlist if enabled
-            if ($seatsReleased && file_exists(__DIR__ . '/bookings.php')) {
-                require_once __DIR__ . '/bookings.php';
-                if (function_exists('notify_waitlist_for_released_seats')) {
-                    notify_waitlist_for_released_seats($eventId, $seats);
-                }
-            }
-
-            log_audit_action($userId, 'payment.failed', 'payment', (int)($payment['payment_id'] ?? 0), [
-                'order_ref'     => $orderRef,
-                'status'        => $payStatus,
-                'response_code' => $statusCode
-            ]);
-            return ['success' => true, 'message' => 'Payment failed/cancelled. Seat hold released.', 'http_code' => 200];
         }
+
+        $pdo->commit();
+
+        // Offer released seats to FIFO waitlist if enabled
+        if ($releasedSeats > 0 && file_exists(__DIR__ . '/bookings.php')) {
+            require_once __DIR__ . '/bookings.php';
+            if (function_exists('notify_waitlist_for_released_seats')) {
+                notify_waitlist_for_released_seats($eventId, $releasedSeats);
+            }
+        }
+
+        log_audit_action($userId, $isChargeback ? 'payment.chargeback' : 'payment.failed', 'payment', $paymentId, [
+            'order_ref'     => $orderRef,
+            'status'        => $payStatus,
+            'response_code' => $statusCode,
+            'seats_released'=> $releasedSeats
+        ]);
+
+        $message = $isChargeback
+            ? 'Chargeback recorded and booking reversed.'
+            : 'Payment failed/cancelled. Seat hold released.';
+
+        return ['success' => true, 'message' => $message, 'http_code' => 200];
 
     } catch (PDOException $e) {
         if (isset($pdo) && $pdo->inTransaction()) {
@@ -379,16 +591,32 @@ function process_payhere_notification(array $postData): array
 }
 
 /**
- * Local simulation of PayHere Sandbox callback for assessment testing
- * Generates valid cryptographic hash and executes the authoritative notification handler.
+ * Local simulation of a PayHere Sandbox callback for assessment testing.
+ * Generates a valid cryptographic hash and executes the authoritative handler.
+ *
+ * Disabled automatically outside local environments unless PAYHERE_SIMULATION
+ * is explicitly enabled, so a public deployment can never self-confirm payments.
  * 
  * @param string $orderRef
  * @param float $amount
- * @param int $statusCode (2 = Success, -1 = Cancelled, -2 = Failed)
+ * @param int $statusCode (2 = Success, 0 = Pending, -1 = Cancelled, -2 = Failed, -3 = Chargeback)
  * @return array
  */
 function simulate_sandbox_payment_callback(string $orderRef, float $amount, int $statusCode = 2): array
 {
+    if (!defined('PAYHERE_SIMULATION_ENABLED') || !PAYHERE_SIMULATION_ENABLED) {
+        error_log('Blocked PayHere simulation attempt: simulation is disabled in this environment.');
+        return [
+            'success' => false,
+            'message' => 'Payment simulation is disabled in this environment. A verified PayHere server notification is required.',
+            'http_code' => 403
+        ];
+    }
+
+    if ($orderRef === '' || !payhere_is_configured()) {
+        return ['success' => false, 'message' => 'Payment order or gateway credentials are not configured.', 'http_code' => 400];
+    }
+
     $formattedAmount = number_format($amount, 2, '.', '');
     $currency = 'LKR';
     $merchantId = PAYHERE_MERCHANT_ID;

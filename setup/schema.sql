@@ -195,8 +195,8 @@ CREATE TABLE IF NOT EXISTS `tickets` (
 
     FOREIGN KEY (`booking_id`) REFERENCES `bookings`(`booking_id`) ON DELETE RESTRICT,
     FOREIGN KEY (`event_id`) REFERENCES `events`(`event_id`) ON DELETE RESTRICT,
+    UNIQUE KEY `uk_ticket_booking` (`booking_id`),
     INDEX `idx_tickets_token` (`token`),
-    INDEX `idx_tickets_booking` (`booking_id`),
     INDEX `idx_tickets_event` (`event_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

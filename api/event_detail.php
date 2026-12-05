@@ -46,7 +46,12 @@ try {
     echo json_encode(['success' => false, 'error' => 'Event not found.'], JSON_PRETTY_PRINT);
     exit;
 } catch (Exception $e) {
-    // Graceful fallback only when DB is unreachable
+    // Graceful fallback only in the local assessment environment.
+    if (!app_is_local()) {
+        http_response_code(503);
+        echo json_encode(['success' => false, 'error' => 'Event details are temporarily unavailable.'], JSON_PRETTY_PRINT);
+        exit;
+    }
 }
 
 // Fallback response for testing

@@ -149,8 +149,7 @@ function create_promo_code(array $data, int $adminUserId): array
 
     $pdo = get_db_connection();
     if (!$pdo) {
-        // Mock fallback success
-        return ['success' => true, 'promo_id' => 999, 'error' => null];
+        return ['success' => false, 'promo_id' => null, 'error' => 'The promo service is temporarily unavailable. Please try again.'];
     }
 
     try {
@@ -195,7 +194,7 @@ function create_promo_code(array $data, int $adminUserId): array
 
     } catch (\PDOException $e) {
         error_log('create_promo_code error: ' . $e->getMessage());
-        return ['success' => false, 'promo_id' => null, 'error' => 'Database error: ' . $e->getMessage()];
+        return ['success' => false, 'promo_id' => null, 'error' => 'Could not create the promo code due to a database error.'];
     }
 }
 
@@ -209,7 +208,7 @@ function toggle_promo_status(int $promoId): bool
 {
     $pdo = get_db_connection();
     if (!$pdo) {
-        return true;
+        return false;
     }
 
     try {
@@ -241,8 +240,7 @@ function delete_promo_code(int $promoId): array
 {
     $pdo = get_db_connection();
     if (!$pdo) {
-        log_audit_action(null, 'promo.deleted', 'promo_code', $promoId);
-        return ['success' => true, 'action' => 'deleted', 'error' => null];
+        return ['success' => false, 'action' => 'none', 'error' => 'The promo service is temporarily unavailable. Please try again.'];
     }
 
     try {
@@ -351,6 +349,10 @@ function validate_promo_code(string $code, float $subtotal, ?int $userId = null)
         $discountAmount = round(min($subtotal, (float)$promo['discount_value']), 2);
     }
 
+    if ($discountAmount <= 0.00) {
+        return ['valid' => false, 'message' => "Promo code '{$code}' does not reduce the price for this booking."];
+    }
+
     return [
         'valid'           => true,
         'promo_id'        => (int)$promo['promo_id'],
@@ -373,7 +375,7 @@ function validate_promo_code(string $code, float $subtotal, ?int $userId = null)
 function increment_promo_usage(int $promoId): bool
 {
     $pdo = get_db_connection();
-    if (!$pdo) return true;
+    if (!$pdo) return false;
 
     try {
         $stmt = $pdo->prepare("UPDATE promo_codes SET times_used = times_used + 1 WHERE promo_id = :id");

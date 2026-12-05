@@ -76,6 +76,29 @@ function send_email(
     $useLiveSMTP = defined('MAIL_ENABLED') && MAIL_ENABLED && !empty(MAIL_PASSWORD);
 
     if (!$useLiveSMTP) {
+        // Simulated delivery is acceptable for local assessment only. A public
+        // host must report a real failure rather than pretending mail was sent.
+        if (!app_is_local()) {
+            if ($pdo && $emailId) {
+                try {
+                    $upd = $pdo->prepare("
+                        UPDATE email_logs
+                        SET status = 'failed', attempts = 0, error_msg = 'Email delivery is not configured.'
+                        WHERE email_id = :id
+                    ");
+                    $upd->execute([':id' => $emailId]);
+                } catch (\PDOException $e) {
+                    // Ignore log update failure
+                }
+            }
+            return [
+                'success'   => false,
+                'email_id'  => $emailId,
+                'simulated' => false,
+                'error'     => 'Email delivery is not configured.'
+            ];
+        }
+
         // Simulated delivery mode (development, assessment or offline environment)
         if ($pdo && $emailId) {
             try {
@@ -184,7 +207,12 @@ function send_booking_confirmation_email(int $bookingId): array
                 FROM bookings b
                 JOIN events e ON b.event_id = e.event_id
                 JOIN users u ON b.user_id = u.user_id
-                LEFT JOIN tickets t ON b.booking_id = t.booking_id
+                LEFT JOIN tickets t ON t.ticket_id = (
+                    SELECT t2.ticket_id FROM tickets t2
+                    WHERE t2.booking_id = b.booking_id
+                    ORDER BY (t2.status = 'active') DESC, t2.ticket_id DESC
+                    LIMIT 1
+                )
                 WHERE b.booking_id = :bid
                 LIMIT 1
             ");
@@ -196,10 +224,10 @@ function send_booking_confirmation_email(int $bookingId): array
     }
 
     if (!$bookingData) {
-        if ($pdo) {
+        if ($pdo || !app_is_local()) {
             return ['success' => false, 'email_id' => null, 'simulated' => false, 'error' => 'Booking not found for confirmation email.'];
         }
-        // Mock fallback data only when DB is offline
+        // Mock fallback data only in the local assessment environment
         $bookingData = [
             'booking_id'     => $bookingId,
             'booking_ref'    => 'EVT-2026-9481',
@@ -277,7 +305,12 @@ function send_event_reminder_email(int $bookingId): array
                 FROM bookings b
                 JOIN events e ON b.event_id = e.event_id
                 JOIN users u ON b.user_id = u.user_id
-                LEFT JOIN tickets t ON b.booking_id = t.booking_id
+                LEFT JOIN tickets t ON t.ticket_id = (
+                    SELECT t2.ticket_id FROM tickets t2
+                    WHERE t2.booking_id = b.booking_id
+                    ORDER BY (t2.status = 'active') DESC, t2.ticket_id DESC
+                    LIMIT 1
+                )
                 WHERE b.booking_id = :bid AND b.status = 'confirmed'
                 LIMIT 1
             ");
@@ -289,7 +322,7 @@ function send_event_reminder_email(int $bookingId): array
     }
 
     if (!$data) {
-        if ($pdo) {
+        if ($pdo || !app_is_local()) {
             return ['success' => false, 'email_id' => null, 'simulated' => false, 'error' => 'Booking not found for reminder email.'];
         }
         $data = [
@@ -373,7 +406,7 @@ function send_waitlist_offer_email(int $waitlistEntryId): array
     }
 
     if (!$data) {
-        if ($pdo) {
+        if ($pdo || !app_is_local()) {
             return ['success' => false, 'email_id' => null, 'simulated' => false, 'error' => 'Waitlist entry not found for offer email.'];
         }
         $data = [
@@ -507,7 +540,7 @@ function send_event_approval_email(int $eventId, string $decision, ?string $reas
     }
 
     if (!$data) {
-        if ($pdo) {
+        if ($pdo || !app_is_local()) {
             return ['success' => false, 'email_id' => null, 'simulated' => false, 'error' => 'Event not found for approval email.'];
         }
         $data = [

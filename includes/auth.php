@@ -250,7 +250,7 @@ function register_organizer(
         return ['success' => true, 'error' => null];
 
     } catch (PDOException $e) {
-        if ($pdo->inTransaction()) {
+        if (isset($pdo) && $pdo->inTransaction()) {
             $pdo->rollBack();
         }
         error_log("Organizer registration error: " . $e->getMessage());
@@ -335,7 +335,7 @@ function login_user(string $email, string $password): array
         // Organizer approval gate (FR-AUTH-004, UC-03)
         if ($user['role'] === 'organizer') {
             if ($user['org_status'] === 'pending') {
-                reset_login_failures_rate($clientIp);
+                // Do not reset the IP throttle: the login was not fully authorized.
                 log_audit_action((int)$user['user_id'], 'auth.login_denied', 'organizer_profile', (int)($user['profile_id'] ?? 0), [
                     'status' => 'pending'
                 ]);
@@ -344,7 +344,6 @@ function login_user(string $email, string $password): array
                     'error'   => 'Your organizer account is pending administrator approval. You will receive access once verified.'
                 ];
             } elseif ($user['org_status'] === 'rejected') {
-                reset_login_failures_rate($clientIp);
                 log_audit_action((int)$user['user_id'], 'auth.login_denied', 'organizer_profile', (int)($user['profile_id'] ?? 0), [
                     'status' => 'rejected'
                 ]);
@@ -353,13 +352,21 @@ function login_user(string $email, string $password): array
                     'error'   => 'Your organizer application was rejected. Please contact campus administration.'
                 ];
             } elseif ($user['org_status'] === 'suspended') {
-                reset_login_failures_rate($clientIp);
                 log_audit_action((int)$user['user_id'], 'auth.login_denied', 'organizer_profile', (int)($user['profile_id'] ?? 0), [
                     'status' => 'suspended'
                 ]);
                 return [
                     'success' => false,
                     'error'   => 'Your organizer privileges have been suspended.'
+                ];
+            } elseif ($user['org_status'] !== 'approved' || empty($user['profile_id'])) {
+                // Missing/unknown profile states must fail closed.
+                log_audit_action((int)$user['user_id'], 'auth.login_denied', 'organizer_profile', (int)($user['profile_id'] ?? 0), [
+                    'status' => (string)($user['org_status'] ?? 'missing')
+                ]);
+                return [
+                    'success' => false,
+                    'error'   => 'Your organizer profile is not approved. Please contact campus administration.'
                 ];
             }
         }

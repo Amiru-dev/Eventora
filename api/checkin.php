@@ -105,7 +105,12 @@ if ($method === 'POST') {
                 exit;
             }
         } else {
+            // Resolve by token first, then by booking reference (verify_and_checkin_ticket
+            // accepts both forms), so the ownership check cannot be bypassed.
             $ticketLookup = get_ticket_by_token($token);
+            if (!$ticketLookup) {
+                $ticketLookup = get_ticket_by_ref($token);
+            }
             if ($ticketLookup && !can_manage_event((int)$ticketLookup['event_id'])) {
                 http_response_code(403);
                 echo json_encode([
@@ -126,7 +131,9 @@ if ($method === 'POST') {
     $stats = $targetEventId > 0 ? get_event_checkin_stats($targetEventId) : null;
 
     echo json_encode([
-        'success'      => true,
+        // success reflects the admission result; the detailed result/message
+        // still tells "already used" apart from "invalid".
+        'success'      => (($response['result'] ?? '') === 'VALID'),
         'result'       => $response['result'],
         'message'      => $response['message'],
         'ticket'       => $response['ticket'] ?? null,

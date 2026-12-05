@@ -24,7 +24,7 @@ function toggle_wishlist(int $userId, int $eventId): array
 {
     $pdo = get_db_connection();
     if (!$pdo) {
-        return ['action' => 'added', 'success' => true, 'error' => null];
+        return ['action' => 'none', 'success' => false, 'error' => 'The wishlist service is temporarily unavailable. Please try again.'];
     }
 
     try {

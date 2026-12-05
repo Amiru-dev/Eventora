@@ -3,36 +3,35 @@
 # Security and URL configuration for Apache
 # ============================================================
 
-# --- Prevent directory listing ---
-Options -Indexes
+# --- Prevent directory listing / content negotiation surprises ---
+Options -Indexes -MultiViews
+DirectoryIndex index.php
 
 # --- Deny access to sensitive files ---
-<FilesMatch "(^\.env|\.(sql|md|gitignore|example|env)$)">
-    Order allow,deny
-    Deny from all
+<FilesMatch "(^\.|\.(env|example|sql|md|log|ini|dist|bak|old|orig|swp|tmp|sh|bat|ps1|yml|yaml|lock|json|xml|txt)$)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
 </FilesMatch>
 
-# --- Deny access to config directory ---
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
-    # Block direct access to dotfiles (.env, .git, etc.)
-    RewriteRule ^\. - [F,L]
+    # Block direct access to dotfiles/dot-directories (.env, .git, etc.),
+    # including nested paths such as files/.git/config.
+    RewriteRule (^|/)\. - [F,L]
 
-    # Block direct access to config files
-    RewriteRule ^config/ - [F,L]
+    # Block direct access to application internals. These files are only
+    # meant to be included by PHP entry points.
+    RewriteRule ^(config|includes|setup|cron|templates)(/|$) - [F,L,NC]
 
-    # Block direct access to includes
-    RewriteRule ^includes/ - [F,L]
-
-    # Block direct access to setup files
-    RewriteRule ^setup/ - [F,L]
-
-    # Block direct access to cron scripts
-    RewriteRule ^cron/ - [F,L]
-
-    # Block direct access to templates
-    RewriteRule ^templates/ - [F,L]
+    # Defence in depth: never execute scripts placed in the uploads folder,
+    # even if the uploads/.htaccess override is ignored by the host.
+    RewriteRule ^uploads/.*\.(php|phtml|php[0-9]?|phar|cgi|pl|py|jsp|asp|aspx|sh)$ - [F,L,NC]
 
     # Serve custom 404 page for any missing file or directory (works in root or subfolder)
     RewriteCond %{REQUEST_FILENAME} !-f
@@ -42,13 +41,20 @@ Options -Indexes
 
 # --- Security Headers ---
 <IfModule mod_headers.c>
-    Header set X-Content-Type-Options "nosniff"
-    Header set X-Frame-Options "SAMEORIGIN"
-    Header set X-XSS-Protection "1; mode=block"
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set X-XSS-Protection "1; mode=block"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set Permissions-Policy "camera=(self), microphone=(), geolocation=()"
+    Header unset X-Powered-By
+
+    # Only advertise HSTS when the request actually arrived over HTTPS.
+    Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" env=HTTPS
 </IfModule>
 
-# --- PHP Settings ---
+# --- PHP Settings (only when PHP runs as an Apache module) ---
 <IfModule mod_php.c>
     php_flag display_errors Off
     php_flag log_errors On
+    php_flag expose_php Off
 </IfModule>

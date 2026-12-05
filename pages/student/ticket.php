@@ -26,10 +26,15 @@ if (!empty($token)) {
 } elseif ($id > 0) {
     $ticket = get_ticket_by_id($id);
 } elseif ($bid > 0) {
-    // If booking_id given, get first ticket for this booking
+    // If booking_id given, prefer the active/latest ticket for this booking
     $pdo = get_db_connection();
     if ($pdo) {
-        $stmt = $pdo->prepare("SELECT token FROM tickets WHERE booking_id = :bid LIMIT 1");
+        $stmt = $pdo->prepare("
+            SELECT token FROM tickets
+            WHERE booking_id = :bid
+            ORDER BY (status = 'active') DESC, ticket_id DESC
+            LIMIT 1
+        ");
         $stmt->execute([':bid' => $bid]);
         $t = $stmt->fetchColumn();
         if ($t) {
@@ -38,17 +43,31 @@ if (!empty($token)) {
     }
 }
 
-// Fallback to sample ticket only if DB is offline
+// Fallback to a sample ticket only for a local UI preview with no database.
 if (!$ticket) {
-    if (get_db_connection()) {
+    if (get_db_connection() || !app_is_local()) {
         set_flash('danger', 'Ticket not found.');
         redirect(APP_URL . '/pages/student/bookings.php');
     }
     $ticket = get_mock_ticket_by_token('TKT-8f2a9c1e4b7d603a');
 }
 
-// Permission check: student can only view their own ticket (unless organizer/admin)
-if ($currentUser['role'] === 'student' && isset($ticket['user_id']) && (int)$ticket['user_id'] !== (int)$currentUser['user_id']) {
+// Authorization: students only see their own ticket; organizers only tickets
+// for events they own; administrators have global access.
+$role = $currentUser['role'] ?? '';
+$currentUserId = (int)($currentUser['user_id'] ?? $currentUser['id'] ?? 0);
+$ticketEventId = (int)($ticket['event_id'] ?? 0);
+$canViewTicket = false;
+
+if ($role === 'admin') {
+    $canViewTicket = true;
+} elseif ($role === 'organizer') {
+    $canViewTicket = $ticketEventId > 0 && can_manage_event($ticketEventId);
+} elseif ($role === 'student') {
+    $canViewTicket = isset($ticket['user_id']) && (int)$ticket['user_id'] === $currentUserId;
+}
+
+if (!$canViewTicket) {
     set_flash('danger', 'You do not have permission to view this ticket.');
     redirect(APP_URL . '/pages/student/bookings.php');
 }

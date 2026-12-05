@@ -51,7 +51,7 @@ function calculate_booking_price(float $unitPrice, int $seats, ?string $promoCod
     $promoId = null;
     $promoError = null;
 
-    if (!empty($promoCode)) {
+    if (!empty($promoCode) && $subtotal > 0.00) {
         $code = strtoupper(trim($promoCode));
         try {
             $pdo = getDBConnection();
@@ -108,6 +108,14 @@ function calculate_booking_price(float $unitPrice, int $seats, ?string $promoCod
                             // Fixed discount
                             $promoDiscount = round(min($subtotal, (float)$promo['discount_value']), 2);
                         }
+
+                        // A code that yields no actual reduction must never be
+                        // consumed or block the booking as if it had worked.
+                        if ($promoDiscount <= 0.00) {
+                            $promoDiscount = 0.00;
+                            $promoId = null;
+                            $promoError = "Promo code '{$code}' does not reduce the price for this booking.";
+                        }
                     }
                 }
             }
@@ -136,6 +144,11 @@ function calculate_booking_price(float $unitPrice, int $seats, ?string $promoCod
     } elseif ($promoDiscount > 0.00) {
         $selectedDiscountType   = 'promo';
         $selectedDiscountAmount = $promoDiscount;
+    }
+
+    // A promo may only be recorded/consumed when it is actually the chosen discount.
+    if ($selectedDiscountType !== 'promo' || $selectedDiscountAmount <= 0.00) {
+        $promoId = null;
     }
 
     // Discount cannot exceed subtotal
@@ -244,12 +257,79 @@ function create_booking(int $userId, int $eventId, int $seats, ?string $promoCod
         // 3. Database Transaction & Conditional Overbooking Prevention (FR-BKG-004, NFR-REL-001, NFR-REL-002)
         $pdo->beginTransaction();
 
+        // Serialize bookings per student. The earlier limit check happens
+        // before the transaction, so re-check it under a user-row lock to stop
+        // two concurrent requests from each consuming the full seat allowance.
+        $userLock = $pdo->prepare("SELECT user_id FROM users WHERE user_id = :uid FOR UPDATE");
+        $userLock->execute([':uid' => $userId]);
+
+        $userSeatCheckTx = $pdo->prepare("
+            SELECT COALESCE(SUM(seats), 0) FROM bookings
+            WHERE user_id = :uid AND event_id = :eid AND status IN ('confirmed', 'pending_payment')
+        ");
+        $userSeatCheckTx->execute([':uid' => $userId, ':eid' => $eventId]);
+        $existingSeatsTx = (int)$userSeatCheckTx->fetchColumn();
+
+        if (($existingSeatsTx + $seats) > $maxAllowed) {
+            $remainingTx = max(0, $maxAllowed - $existingSeatsTx);
+            $pdo->rollBack();
+            return [
+                'success' => false,
+                'error'   => "Booking exceeds your per-student limit. You already have {$existingSeatsTx} active seats; you may book at most {$remainingTx} more."
+            ];
+        }
+
+        // Re-validate promo limits while holding a row lock. This prevents a
+        // global/per-user limit race between two separate students.
+        if ($promoId) {
+            $promoLock = $pdo->prepare("
+                SELECT promo_id, per_user_limit, total_use_limit, times_used,
+                       is_active, valid_from, valid_until
+                FROM promo_codes WHERE promo_id = :pid LIMIT 1 FOR UPDATE
+            ");
+            $promoLock->execute([':pid' => $promoId]);
+            $promoRow = $promoLock->fetch();
+
+            if (!$promoRow) {
+                $pdo->rollBack();
+                return ['success' => false, 'error' => 'The promo code is no longer available.'];
+            }
+
+            // Recheck activation window while the row is locked.
+            $promoNow = time();
+            if ((int)$promoRow['is_active'] !== 1
+                || $promoNow < strtotime((string)$promoRow['valid_from'])
+                || $promoNow > strtotime((string)$promoRow['valid_until'])
+            ) {
+                $pdo->rollBack();
+                return ['success' => false, 'error' => 'The promo code has expired or is no longer active.'];
+            }
+
+            if ($promoRow['total_use_limit'] !== null && (int)$promoRow['times_used'] >= (int)$promoRow['total_use_limit']) {
+                $pdo->rollBack();
+                return ['success' => false, 'error' => 'The promo code has reached its usage limit. Please try again without it.'];
+            }
+
+            if ($promoRow['per_user_limit'] !== null) {
+                $usageTx = $pdo->prepare("
+                    SELECT COUNT(*) FROM bookings
+                    WHERE user_id = :uid AND promo_code_id = :pid AND status IN ('confirmed', 'pending_payment')
+                ");
+                $usageTx->execute([':uid' => $userId, ':pid' => $promoId]);
+                if ((int)$usageTx->fetchColumn() >= (int)$promoRow['per_user_limit']) {
+                    $pdo->rollBack();
+                    return ['success' => false, 'error' => 'You have already reached the usage limit for this promo code.'];
+                }
+            }
+        }
+
         // Atomic conditional decrement: prevents overselling under concurrent requests (FR-BKG-004, BR-02)
         // Note: PDO with emulate_prepares=false requires unique named parameters per query.
         $capUpdate = $pdo->prepare("
             UPDATE events
             SET seats_available = seats_available - :seats_dec, updated_at = NOW()
             WHERE event_id = :event_id AND seats_available >= :seats_check
+              AND status = 'published' AND start_date > NOW()
         ");
         $capUpdate->execute([
             ':seats_dec'   => $seats,
@@ -258,7 +338,16 @@ function create_booking(int $userId, int $eventId, int $seats, ?string $promoCod
         ]);
 
         if ($capUpdate->rowCount() === 0) {
+            // Distinguish a closed event from a genuinely sold-out one.
+            $stateStmt = $pdo->prepare("SELECT status, start_date, seats_available FROM events WHERE event_id = :eid LIMIT 1");
+            $stateStmt->execute([':eid' => $eventId]);
+            $state = $stateStmt->fetch();
             $pdo->rollBack();
+
+            if (!$state || $state['status'] !== 'published' || strtotime((string)$state['start_date']) <= time()) {
+                return ['success' => false, 'error' => 'This event is no longer accepting bookings.'];
+            }
+
             return [
                 'success' => false,
                 'error'   => 'Sorry, there are not enough seats available to fulfill your request.'
@@ -437,8 +526,14 @@ function get_student_bookings(int $userId): array
                    p.order_ref, p.status as payment_status
             FROM bookings b
             JOIN events e ON b.event_id = e.event_id
-            LEFT JOIN tickets t ON b.booking_id = t.booking_id
-            LEFT JOIN payments p ON b.booking_id = p.booking_id
+            LEFT JOIN tickets t ON t.ticket_id = COALESCE(
+                (SELECT MAX(t2.ticket_id) FROM tickets t2 WHERE t2.booking_id = b.booking_id AND t2.status <> 'cancelled'),
+                (SELECT MAX(t3.ticket_id) FROM tickets t3 WHERE t3.booking_id = b.booking_id)
+            )
+            LEFT JOIN payments p ON p.payment_id = COALESCE(
+                (SELECT MAX(p2.payment_id) FROM payments p2 WHERE p2.booking_id = b.booking_id AND p2.status = 'success'),
+                (SELECT MAX(p3.payment_id) FROM payments p3 WHERE p3.booking_id = b.booking_id)
+            )
             WHERE b.user_id = :uid
             ORDER BY b.created_at DESC
         ");
@@ -469,8 +564,14 @@ function get_booking_by_ref(string $bookingRef, ?int $userId = null): ?array
             FROM bookings b
             JOIN events e ON b.event_id = e.event_id
             JOIN users u ON b.user_id = u.user_id
-            LEFT JOIN tickets t ON b.booking_id = t.booking_id
-            LEFT JOIN payments p ON b.booking_id = p.booking_id
+            LEFT JOIN tickets t ON t.ticket_id = COALESCE(
+                (SELECT MAX(t2.ticket_id) FROM tickets t2 WHERE t2.booking_id = b.booking_id AND t2.status <> 'cancelled'),
+                (SELECT MAX(t3.ticket_id) FROM tickets t3 WHERE t3.booking_id = b.booking_id)
+            )
+            LEFT JOIN payments p ON p.payment_id = COALESCE(
+                (SELECT MAX(p2.payment_id) FROM payments p2 WHERE p2.booking_id = b.booking_id AND p2.status = 'success'),
+                (SELECT MAX(p3.payment_id) FROM payments p3 WHERE p3.booking_id = b.booking_id)
+            )
             WHERE b.booking_ref = :ref
             LIMIT 1
         ";
@@ -480,13 +581,22 @@ function get_booking_by_ref(string $bookingRef, ?int $userId = null): ?array
 
         if (!$booking) return null;
 
-        // Verify authorization: must be the booking owner, or admin, or event organizer
+        // Verify authorization: booking owner, global admin, or the event's organizer.
         if ($userId !== null) {
             $currentUser = current_user();
-            if ($currentUser && $currentUser['role'] !== 'admin') {
-                if ((int)$booking['user_id'] !== $userId) {
+            if ($currentUser) {
+                $role = $currentUser['role'] ?? '';
+                if ($role === 'admin') {
+                    // Global access (BR-15)
+                } elseif ($role === 'organizer') {
+                    if ((int)$booking['organizer_id'] !== (int)($currentUser['profile_id'] ?? 0)) {
+                        return null;
+                    }
+                } elseif ((int)$booking['user_id'] !== $userId) {
                     return null; // Forbidden
                 }
+            } elseif ((int)$booking['user_id'] !== $userId) {
+                return null;
             }
         }
 
@@ -555,21 +665,31 @@ function cancel_booking(int $bookingId, int $userId): array
             return ['success' => false, 'error' => 'Booking could not be cancelled.'];
         }
 
-        // 2. Cancel active tickets
+        // 2. Cancel active tickets (a used ticket is an attendance record and
+        //    cannot exist before the event start guard above, but keep it safe).
         $tktCancel = $pdo->prepare("
             UPDATE tickets
             SET status = 'cancelled'
-            WHERE booking_id = :bid
+            WHERE booking_id = :bid AND status = 'active'
         ");
         $tktCancel->execute([':bid' => $bookingId]);
 
-        // 3. Cancel pending payment attempts if any
+        // 3. Cancel pending attempts and record successful payments as refunded.
+        //    A verified payment must not stay 'success' after its booking is cancelled.
         $payCancel = $pdo->prepare("
             UPDATE payments
             SET status = 'cancelled', updated_at = NOW()
             WHERE booking_id = :bid AND status = 'pending'
         ");
         $payCancel->execute([':bid' => $bookingId]);
+
+        $payRefund = $pdo->prepare("
+            UPDATE payments
+            SET status = 'refunded', updated_at = NOW()
+            WHERE booking_id = :bid AND status = 'success'
+        ");
+        $payRefund->execute([':bid' => $bookingId]);
+        $refundRecorded = $payRefund->rowCount() > 0;
 
         // 4. Decrement promo code usage if one was applied
         if (!empty($booking['promo_code_id'])) {
@@ -580,7 +700,7 @@ function cancel_booking(int $bookingId, int $userId): array
         // 5. Release capacity transactionally (FR-BKG-008)
         $relCap = $pdo->prepare("
             UPDATE events
-            SET seats_available = seats_available + :seats, updated_at = NOW()
+            SET seats_available = LEAST(capacity, seats_available + :seats), updated_at = NOW()
             WHERE event_id = :eid
         ");
         $relCap->execute([
@@ -593,8 +713,9 @@ function cancel_booking(int $bookingId, int $userId): array
         notify_waitlist_for_released_seats((int)$booking['event_id'], (int)$booking['seats']);
 
         log_audit_action($userId, 'booking.cancelled', 'booking', $bookingId, [
-            'booking_ref' => $booking['booking_ref'],
-            'seats'       => (int)$booking['seats']
+            'booking_ref'      => $booking['booking_ref'],
+            'seats'            => (int)$booking['seats'],
+            'refund_recorded'  => $refundRecorded
         ]);
 
         return ['success' => true, 'error' => null];
@@ -657,7 +778,7 @@ function expire_abandoned_seat_holds(): int
             }
 
             // Release held capacity
-            $rel = $pdo->prepare("UPDATE events SET seats_available = seats_available + :seats, updated_at = NOW() WHERE event_id = :eid");
+            $rel = $pdo->prepare("UPDATE events SET seats_available = LEAST(capacity, seats_available + :seats), updated_at = NOW() WHERE event_id = :eid");
             $rel->execute([
                 ':seats' => (int)$item['seats'],
                 ':eid'   => (int)$item['event_id']

@@ -60,7 +60,9 @@ function issue_booking_tickets(int $bookingId, int $eventId): string
         return $token;
     } catch (PDOException $e) {
         error_log('issue_booking_tickets error: ' . $e->getMessage());
-        return generate_ticket_token();
+        // Never return a token that was not persisted: it would display a
+        // "valid" QR that no scanner could ever verify.
+        return '';
     }
 }
 
@@ -146,7 +148,12 @@ function get_ticket_by_ref(string $bookingRef): ?array
                 c.checkin_id, c.checked_in_at, c.staff_user_id,
                 staff.name AS staff_name
             FROM bookings b
-            LEFT JOIN tickets t ON b.booking_id = t.booking_id
+            LEFT JOIN tickets t ON t.ticket_id = (
+                SELECT t2.ticket_id FROM tickets t2
+                WHERE t2.booking_id = b.booking_id
+                ORDER BY (t2.status = 'active') DESC, t2.ticket_id DESC
+                LIMIT 1
+            )
             JOIN events e ON b.event_id = e.event_id
             JOIN users u ON b.user_id = u.user_id
             LEFT JOIN organizer_profiles org ON e.organizer_id = org.profile_id
@@ -162,6 +169,10 @@ function get_ticket_by_ref(string $bookingRef): ?array
             // Issue ticket only if booking is confirmed
             if ($ticket['booking_status'] === 'confirmed') {
                 $token = issue_booking_tickets((int)$ticket['booking_id'], (int)$ticket['event_id']);
+                if ($token === '') {
+                    // Ticket issuance failed; never render a tokenless "ticket".
+                    return null;
+                }
                 $ticket['token'] = $token;
                 $ticket['ticket_status'] = 'active';
             } else {
@@ -329,9 +340,16 @@ function verify_and_checkin_ticket(string $token, int $staffUserId, ?int $expect
 
         if ($currentStatus !== 'active') {
             $pdo->rollBack();
+            if ($currentStatus === 'used') {
+                return [
+                    'result'  => 'ALREADY_USED',
+                    'message' => 'ALREADY USED: This ticket has already been checked in.',
+                    'ticket'  => $ticket
+                ];
+            }
             return [
-                'result'  => 'ALREADY_USED',
-                'message' => 'ALREADY USED: This ticket has already been checked in.',
+                'result'  => 'INVALID',
+                'message' => 'This ticket is no longer valid for admission (status: ' . ($currentStatus ?: 'unknown') . ').',
                 'ticket'  => $ticket
             ];
         }
@@ -408,11 +426,12 @@ function get_event_checkin_stats(int $eventId): array
 {
     $pdo = get_db_connection();
     if (!$pdo) {
+        // No database: report an empty, honest state instead of fake figures.
         return [
-            'total_tickets' => 40,
-            'checked_in'    => 12,
-            'remaining'     => 28,
-            'checkin_rate'  => 30.0
+            'total_tickets' => 0,
+            'checked_in'    => 0,
+            'remaining'     => 0,
+            'checkin_rate'  => 0.0
         ];
     }
 
@@ -485,8 +504,13 @@ function get_event_attendees(int $eventId, string $search = ''): array
         $params = [':eid' => $eventId];
 
         if (!empty($search)) {
-            $sql .= " AND (u.name LIKE :q OR u.email LIKE :q OR b.booking_ref LIKE :q OR t.token LIKE :q)";
-            $params[':q'] = '%' . trim($search) . '%';
+            // Native MySQL prepares require each named placeholder exactly once.
+            $sql .= " AND (u.name LIKE :q_name OR u.email LIKE :q_email OR b.booking_ref LIKE :q_ref OR t.token LIKE :q_token)";
+            $like = '%' . trim($search) . '%';
+            $params[':q_name']  = $like;
+            $params[':q_email'] = $like;
+            $params[':q_ref']   = $like;
+            $params[':q_token'] = $like;
         }
 
         $sql .= " ORDER BY c.checked_in_at DESC, t.created_at ASC";

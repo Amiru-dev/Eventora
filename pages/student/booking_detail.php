@@ -25,9 +25,9 @@ if (empty($bookingRef)) {
 
 $booking = get_booking_by_ref($bookingRef, (int)$user['id']);
 
-// Fallback mock only if DB is offline
+// Fallback mock only in the local assessment environment
 if (!$booking) {
-    if (get_db_connection()) {
+    if (get_db_connection() || !app_is_local()) {
         set_flash_message('danger', 'Booking not found or you do not have permission to view it.');
         redirect(APP_URL . '/pages/student/bookings.php');
     }

@@ -30,23 +30,34 @@ if (!$booking) {
     redirect(APP_URL . '/pages/student/bookings.php');
 }
 
+// If the browser sat on the return page past the seat hold, expire it now
+// rather than offering a simulation/confirmation for a dead reservation.
+if ($booking['status'] === 'pending_payment'
+    && !empty($booking['hold_expires_at'])
+    && strtotime($booking['hold_expires_at']) < time()
+) {
+    expire_abandoned_seat_holds();
+    $booking = get_booking_by_ref($bookingRef, (int)$user['id']) ?? $booking;
+}
+
 $isConfirmed = ($booking['status'] === 'confirmed');
 $isPending   = ($booking['status'] === 'pending_payment');
-$isLocalhostSandbox = (
-    defined('PAYHERE_ENVIRONMENT')
-    && PAYHERE_ENVIRONMENT === 'sandbox'
-    && preg_match('/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i', APP_URL)
-);
+$simulationEnabled = (defined('PAYHERE_SIMULATION_ENABLED') && PAYHERE_SIMULATION_ENABLED);
 
-// Localhost sandbox fallback: PayHere servers cannot reach localhost notify_url
-if ($isPending && $isLocalhostSandbox && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['simulate_payment'])) {
+// Localhost sandbox fallback: PayHere servers cannot reach localhost notify_url.
+// Disabled automatically on public deployments (see config/payhere.php).
+if ($isPending && $simulationEnabled && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['simulate_payment'])) {
     if (verify_csrf_token()) {
         $totalAmount = (float)$booking['total'];
         $orderData   = get_or_create_payment_order((int)$booking['booking_id'], $totalAmount);
-        $simResult   = simulate_sandbox_payment_callback($orderData['order_ref'], $totalAmount, 2);
-        if ($simResult['success']) {
-            redirect(APP_URL . '/pages/payment/return.php?ref=' . urlencode($bookingRef));
+
+        if (empty($orderData['success']) || empty($orderData['order_ref'])) {
+            set_flash_message('danger', $orderData['error'] ?? 'Could not create a payment order.');
         } else {
+            $simResult = simulate_sandbox_payment_callback($orderData['order_ref'], $totalAmount, 2);
+            if ($simResult['success']) {
+                redirect(APP_URL . '/pages/payment/return.php?ref=' . urlencode($bookingRef));
+            }
             set_flash_message('danger', $simResult['message']);
         }
     }
@@ -103,7 +114,7 @@ include __DIR__ . '/../../templates/header.php';
                         </div>
 
                         <div class="d-grid gap-2">
-                            <?php if ($isLocalhostSandbox): ?>
+                            <?php if ($simulationEnabled): ?>
                                 <form action="return.php?ref=<?php echo urlencode($booking['booking_ref']); ?>" method="POST" class="d-grid">
                                     <?php echo csrf_field(); ?>
                                     <input type="hidden" name="simulate_payment" value="1">

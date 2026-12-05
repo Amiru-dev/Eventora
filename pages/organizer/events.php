@@ -21,8 +21,8 @@ $organizerProfileId = (int)($user['profile_id'] ?? 0);
 // Fetch owned events (FR-ORG-005)
 $events = get_events_by_organizer($organizerProfileId);
 
-// Fallback to sample events only if DB is offline
-if (!get_db_connection() && empty($events)) {
+// Fallback to sample events only in the local assessment environment
+if (app_is_local() && !get_db_connection() && empty($events)) {
     $events = [
         [
             'event_id'         => 1,

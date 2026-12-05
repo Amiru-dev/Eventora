@@ -41,9 +41,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     } elseif ($action === 'accept' && $entryId > 0) {
         $result = accept_waitlist_offer($userId, $entryId);
-        if ($result['success']) {
-            set_flash('success', 'Seat offer accepted! Proceed to book your seat.');
-            redirect(APP_URL . '/pages/event_detail.php?id=' . $result['event_id']);
+        if ($result['success'] && !empty($result['booking_ref'])) {
+            $message = ($result['booking_status'] === 'confirmed')
+                ? 'Seat offer accepted! Your booking is confirmed and your ticket is ready.'
+                : 'Seat offer accepted! Complete payment to confirm your booking.';
+            set_flash('success', $message);
+            redirect(APP_URL . '/pages/student/booking_detail.php?ref=' . urlencode($result['booking_ref']));
         } else {
             set_flash('danger', $result['error'] ?? 'Could not accept offer.');
         }

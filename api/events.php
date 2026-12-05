@@ -167,7 +167,13 @@ try {
         ];
     }
 } catch (Exception $e) {
-    // If DB is offline or not yet initialized, fall back seamlessly
+    // Fabricated event data is acceptable only for local assessment. A public
+    // host must report the outage instead of pretending events exist.
+    if (!app_is_local()) {
+        http_response_code(503);
+        echo json_encode(['success' => false, 'error' => 'Events are temporarily unavailable. Please try again shortly.']);
+        exit;
+    }
     $events = $fallbackEvents;
 }
 

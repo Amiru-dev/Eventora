@@ -119,7 +119,9 @@ function get_audit_logs(array $filters = [], int $limit = 50, int $offset = 0): 
 {
     $pdo = get_db_connection();
     if (!$pdo) {
-        return get_mock_audit_logs($filters, $limit, $offset);
+        // Mock rows are a local UI preview only; a public host must never show
+        // fabricated audit activity.
+        return app_is_local() ? get_mock_audit_logs($filters, $limit, $offset) : [];
     }
 
     try {
@@ -160,10 +162,16 @@ function get_audit_logs(array $filters = [], int $limit = 50, int $offset = 0): 
             $params[':date_to'] = $filters['date_to'] . ' 23:59:59';
         }
 
-        // Keyword search in action, details, user name, or email
+        // Keyword search in action, details, user name, or email.
+        // Native MySQL prepares do not allow one named placeholder to repeat.
         if (!empty($filters['search'])) {
-            $whereClauses[] = "(a.action LIKE :search OR a.details LIKE :search OR u.name LIKE :search OR u.email LIKE :search OR a.ip_address LIKE :search)";
-            $params[':search'] = '%' . $filters['search'] . '%';
+            $whereClauses[] = "(a.action LIKE :search_action OR a.details LIKE :search_details OR u.name LIKE :search_name OR u.email LIKE :search_email OR a.ip_address LIKE :search_ip)";
+            $like = '%' . $filters['search'] . '%';
+            $params[':search_action']  = $like;
+            $params[':search_details'] = $like;
+            $params[':search_name']    = $like;
+            $params[':search_email']   = $like;
+            $params[':search_ip']      = $like;
         }
 
         $sql = "
@@ -233,8 +241,13 @@ function get_audit_log_count(array $filters = []): int
             $params[':date_to'] = $filters['date_to'] . ' 23:59:59';
         }
         if (!empty($filters['search'])) {
-            $whereClauses[] = "(a.action LIKE :search OR a.details LIKE :search OR u.name LIKE :search OR u.email LIKE :search OR a.ip_address LIKE :search)";
-            $params[':search'] = '%' . $filters['search'] . '%';
+            $whereClauses[] = "(a.action LIKE :search_action OR a.details LIKE :search_details OR u.name LIKE :search_name OR u.email LIKE :search_email OR a.ip_address LIKE :search_ip)";
+            $like = '%' . $filters['search'] . '%';
+            $params[':search_action']  = $like;
+            $params[':search_details'] = $like;
+            $params[':search_name']    = $like;
+            $params[':search_email']   = $like;
+            $params[':search_ip']      = $like;
         }
 
         $sql = "

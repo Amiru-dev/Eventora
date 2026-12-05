@@ -33,12 +33,41 @@ if ($pdo) {
     }
 }
 
-// Fallback sample events only if DB is offline
-if (!$pdo && empty($events)) {
+// Fallback sample events only in the local assessment environment
+if (app_is_local() && !$pdo && empty($events)) {
     $events = [
         ['event_id' => 1, 'title' => 'Introduction to Web Development', 'venue' => 'Lab 201, IT Building', 'start_date' => '2026-11-27 10:00:00'],
         ['event_id' => 5, 'title' => 'Hackathon: Code for Change', 'venue' => 'Innovation Hub', 'start_date' => '2026-12-10 09:00:00']
     ];
+}
+
+// No accessible events: render a clear empty state instead of indexing [0].
+if (empty($events)) {
+    $pageTitle = 'Venue Check-in Console · ' . APP_NAME;
+    $activePage = 'org_checkin';
+    $orgActive = 'checkin';
+    include __DIR__ . '/../../templates/header.php';
+    ?>
+    <div class="dashboard-wrapper">
+        <?php include __DIR__ . '/../../templates/sidebar_organizer.php'; ?>
+        <main class="dashboard-content">
+            <div class="container-fluid p-0">
+                <div class="card border-0 shadow-sm">
+                    <div class="card-body text-center py-5">
+                        <i class="bi bi-calendar-x display-4 text-muted d-block mb-3"></i>
+                        <h1 class="h4 fw-bold">No events available for check-in</h1>
+                        <p class="text-muted mb-3">
+                            You do not manage any events yet, or your events are not currently open for attendance.
+                        </p>
+                        <a href="<?php echo APP_URL; ?>/pages/organizer/events.php" class="btn btn-primary btn-sm">
+                            <i class="bi bi-calendar-plus me-1"></i> Manage My Events
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+    <?php include __DIR__ . '/../../templates/footer.php'; exit;
 }
 
 // Determine active selected event

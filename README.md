@@ -225,6 +225,9 @@ DB_CHARSET=utf8mb4
 
 # Application Configuration
 APP_URL=http://localhost:8000  # Or http://localhost/Eventora if using XAMPP
+# APP_ENV is inferred from APP_URL (loopback => local, public => production).
+# Leave it unset unless you intentionally need to override that detection.
+# APP_ENV=local
 APP_TIMEZONE=Asia/Colombo
 APP_CURRENCY=LKR
 
@@ -252,9 +255,9 @@ You can run Eventora using either the lightweight **PHP Built-in Web Server** or
 #### Method A: PHP Built-in Server (Fastest — No File Moving Required)
 Ideal if your project is located in your personal documents folder (e.g., `C:\Users\ASUS\Documents\Eventora`).
 
-1. Open `config/app.php` and set `APP_URL`:
-   ```php
-   define('APP_URL', 'http://localhost:8000');
+1. Set `APP_URL` in `.env` (no code editing required):
+   ```env
+   APP_URL=http://localhost:8000
    ```
 2. Open PowerShell or Command Prompt in the `Eventora` project folder and start the server:
    ```powershell
@@ -273,9 +276,9 @@ Ideal if your project is located in your personal documents folder (e.g., `C:\Us
 Ideal for standard XAMPP deployment:
 
 1. Copy or move the `Eventora` folder into `C:\xampp\htdocs\Eventora`.
-2. Open `config/app.php` and verify `APP_URL`:
-   ```php
-   define('APP_URL', 'http://localhost/Eventora');
+2. Verify `APP_URL` in `.env`:
+   ```env
+   APP_URL=http://localhost/Eventora
    ```
 3. Open the **XAMPP Control Panel** and click **Start** on **Apache**.
 4. Open your browser and visit:
@@ -291,7 +294,19 @@ If you want to test live mock transactions, update the PayHere credentials in yo
 ```env
 PAYHERE_MERCHANT_ID=1234567
 PAYHERE_SECRET=YOUR_PAYHERE_SANDBOX_SECRET
+# Optional: the localhost "Simulate Payment" helper is enabled automatically.
+# Never set this to true on a public host.
+# PAYHERE_SIMULATION=false
 ```
+
+#### Deploying to a public/free host
+
+1. Set `APP_URL` in `.env` to the public HTTPS URL (for example `https://your-site.example`). This automatically switches the app to `production` mode: demo/mock data and PayHere callback simulation are disabled.
+2. Do **not** force `APP_ENV=local` and do **not** enable `PAYHERE_SIMULATION` on a public host. Leave both unset.
+3. Configure real SMTP credentials, or emails will be logged as failed instead of silently pretending to send.
+4. In the PayHere dashboard, point the notify URL to `https://your-site.example/pages/payment/notify.php`. The browser return/cancel URLs are generated from `APP_URL`.
+5. Keep the shipped `.htaccess` (Apache) or configure equivalent rules on Nginx: deny access to `.env`, `config/`, `includes/`, `setup/`, `cron/`, and executable uploads.
+6. Serve over HTTPS so session cookies and PayHere callbacks stay protected.
 
 ---
 

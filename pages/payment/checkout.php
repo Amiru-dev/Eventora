@@ -43,6 +43,17 @@ if ($booking['status'] === 'cancelled' || $booking['status'] === 'expired') {
     redirect(APP_URL . '/index.php');
 }
 
+// Re-check the hold timestamp on every checkout visit; the cron may not have
+// run yet on a low-traffic deployment.
+if ($booking['status'] === 'pending_payment'
+    && !empty($booking['hold_expires_at'])
+    && strtotime($booking['hold_expires_at']) < time()
+) {
+    expire_abandoned_seat_holds();
+    set_flash_message('warning', 'Your 10-minute seat hold has expired. Please book again if seats are still available.');
+    redirect(APP_URL . '/pages/student/bookings.php');
+}
+
 $totalAmount = (float)$booking['total'];
 if ($totalAmount <= 0.00) {
     // Free event should not go through PayHere
@@ -51,14 +62,22 @@ if ($totalAmount <= 0.00) {
 
 // Generate or retrieve unique order reference for this payment attempt (FR-PAY-003)
 $orderData = get_or_create_payment_order((int)$booking['booking_id'], $totalAmount);
-$orderRef  = $orderData['order_ref'];
+
+if (empty($orderData['success']) || empty($orderData['order_ref'])) {
+    set_flash_message('danger', $orderData['error'] ?? 'Could not create a payment order. Please try again.');
+    redirect(APP_URL . '/pages/student/booking_detail.php?ref=' . urlencode($bookingRef));
+}
+
+$orderRef = $orderData['order_ref'];
 
 // Generate cryptographic hash (FR-PAY-004, NFR-SEC-006)
 $hash = generate_payhere_hash($orderRef, $totalAmount, 'LKR');
 
-// Handle local sandbox simulation for offline / localhost evaluation
+// Handle local sandbox simulation for offline / localhost evaluation only
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['simulate_payment'])) {
-    if (verify_csrf_token()) {
+    if (!defined('PAYHERE_SIMULATION_ENABLED') || !PAYHERE_SIMULATION_ENABLED) {
+        set_flash_message('danger', 'Payment simulation is disabled. Please complete payment through the PayHere sandbox.');
+    } elseif (verify_csrf_token()) {
         $simResult = simulate_sandbox_payment_callback($orderRef, $totalAmount, 2);
         if ($simResult['success']) {
             set_flash_message('success', 'Sandbox payment successfully simulated and verified! Official QR ticket generated.');
@@ -140,6 +159,13 @@ include __DIR__ . '/../../templates/header.php';
                         </div>
                     </div>
 
+                    <?php if (!payhere_is_configured()): ?>
+                        <div class="alert alert-danger border-0 small mb-3">
+                            <i class="bi bi-exclamation-octagon-fill me-1"></i>
+                            <strong>PayHere is not configured.</strong>
+                            Set <code>PAYHERE_MERCHANT_ID</code> and <code>PAYHERE_SECRET</code> in the environment before accepting payments.
+                        </div>
+                    <?php else: ?>
                     <!-- PayHere Official Sandbox Checkout Form (FR-PAY-002) -->
                     <form action="<?php echo PAYHERE_CHECKOUT_URL; ?>" method="POST" id="payhereCheckoutForm">
                         <input type="hidden" name="merchant_id" value="<?php echo PAYHERE_MERCHANT_ID; ?>">
@@ -172,8 +198,10 @@ include __DIR__ . '/../../templates/header.php';
                             </button>
                         </div>
                     </form>
+                    <?php endif; ?>
 
-                    <!-- Evaluation Helper: Instant Sandbox Simulation -->
+                    <?php if (defined('PAYHERE_SIMULATION_ENABLED') && PAYHERE_SIMULATION_ENABLED): ?>
+                    <!-- Evaluation Helper: Instant Sandbox Simulation (local only) -->
                     <div class="p-3 bg-light rounded-3 border text-center mt-4">
                         <small class="text-muted d-block mb-2">
                             <i class="bi bi-cpu me-1 text-primary"></i> <strong>Offline / Localhost Assessment Simulation:</strong>
@@ -187,6 +215,7 @@ include __DIR__ . '/../../templates/header.php';
                             </button>
                         </form>
                     </div>
+                    <?php endif; ?>
 
                     <div class="text-center mt-3">
                         <a href="<?php echo APP_URL; ?>/pages/student/booking_detail.php?ref=<?php echo urlencode($bookingRef); ?>" class="text-muted small">

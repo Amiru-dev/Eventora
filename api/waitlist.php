@@ -36,7 +36,12 @@ if ($method === 'GET') {
     $eventId = (int)($_GET['event_id'] ?? 0);
 
     if ($eventId > 0 && in_array($role, ['organizer', 'admin'], true)) {
-        // Organizer/Admin: full event waitlist
+        // Organizer/Admin: full event waitlist, scoped to owned events.
+        if ($role === 'organizer' && !can_manage_event($eventId)) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'error' => 'You do not have permission to view this event waitlist.']);
+            exit;
+        }
         $entries = get_event_waitlist($eventId);
         echo json_encode(['success' => true, 'waitlist' => $entries, 'count' => count($entries)]);
     } else {
@@ -99,8 +104,10 @@ if ($method === 'POST') {
             }
             $result = accept_waitlist_offer($userId, $entryId);
             if ($result['success']) {
-                // Build booking URL to redirect student
-                $result['redirect_url'] = APP_URL . '/pages/event_detail.php?id=' . ($result['event_id'] ?? '');
+                // Send the student straight to their new booking summary.
+                $result['redirect_url'] = !empty($result['booking_ref'])
+                    ? APP_URL . '/pages/student/booking_detail.php?ref=' . urlencode($result['booking_ref'])
+                    : APP_URL . '/pages/student/bookings.php';
             }
             echo json_encode(array_merge($result, ['action' => 'accept']));
             break;

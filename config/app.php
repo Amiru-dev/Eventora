@@ -11,7 +11,20 @@ require_once __DIR__ . '/env.php';
 // --- Application ---
 define('APP_NAME', 'Eventora');
 define('APP_VERSION', '1.0');
-define('APP_URL', getenv('APP_URL') ?: 'http://localhost/Eventora');
+
+$appUrl = getenv('APP_URL') ?: 'http://localhost/Eventora';
+define('APP_URL', $appUrl);
+
+// Determine the runtime environment. Defaults to "local" only for loopback
+// URLs so a deployment on a public domain automatically becomes production.
+$appEnv = getenv('APP_ENV');
+if ($appEnv === false || trim((string)$appEnv) === '') {
+    $appHost = strtolower((string)parse_url($appUrl, PHP_URL_HOST));
+    $appEnv  = in_array($appHost, ['localhost', '127.0.0.1', '::1'], true) ? 'local' : 'production';
+}
+$appEnv = strtolower(trim((string)$appEnv));
+define('APP_ENV', $appEnv);
+define('APP_IS_LOCAL', $appEnv === 'local');
 
 // --- Timezone & Locale ---
 $timezone = getenv('APP_TIMEZONE') ?: 'Asia/Colombo';

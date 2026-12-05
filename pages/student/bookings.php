@@ -40,8 +40,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $bookings = get_student_bookings($userId);
 
-// Fallback sample bookings only if DB is offline
-if (!get_db_connection() && empty($bookings)) {
+// Fallback sample bookings only in the local assessment environment
+if (app_is_local() && !get_db_connection() && empty($bookings)) {
     $bookings = [
         [
             'booking_id'      => 1,

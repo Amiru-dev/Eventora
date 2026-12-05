@@ -95,8 +95,9 @@ function get_admin_dashboard_kpis(): array
     }
 
     try {
-        // 1. Total Verified Revenue (confirmed bookings)
-        $revStmt = $pdo->query("SELECT COALESCE(SUM(total), 0) FROM bookings WHERE status = 'confirmed'");
+        // 1. Total Verified Revenue (only cryptographically verified payments).
+        //    A cancelled/refunded booking must not remain in revenue.
+        $revStmt = $pdo->query("SELECT COALESCE(SUM(amount), 0) FROM payments WHERE status = 'success'");
         $totalRevenue = (float)$revStmt->fetchColumn();
 
         // 2. Booking counts by status
@@ -136,7 +137,12 @@ function get_admin_dashboard_kpis(): array
         $tktTotalStmt = $pdo->query("SELECT COUNT(*) FROM tickets WHERE status != 'cancelled'");
         $totalTickets = (int)$tktTotalStmt->fetchColumn();
 
-        $chkStmt = $pdo->query("SELECT COUNT(*) FROM checkins");
+        $chkStmt = $pdo->query("
+            SELECT COUNT(*)
+            FROM checkins c
+            JOIN tickets t ON c.ticket_id = t.ticket_id
+            WHERE t.status <> 'cancelled'
+        ");
         $totalCheckedIn = (int)$chkStmt->fetchColumn();
         $globalCheckinRate = $totalTickets > 0 ? round(($totalCheckedIn / $totalTickets) * 100, 1) : 0.0;
 
@@ -228,8 +234,7 @@ function get_organizer_dashboard_kpis(int $organizerProfileId): array
         $evtStmt = $pdo->prepare("
             SELECT 
                 COUNT(*) AS total_events,
-                COALESCE(SUM(capacity), 0) AS total_capacity,
-                COALESCE(SUM(capacity - seats_available), 0) AS total_seats_sold
+                COALESCE(SUM(capacity), 0) AS total_capacity
             FROM events
             WHERE organizer_id = :org_id
         ");
@@ -238,14 +243,25 @@ function get_organizer_dashboard_kpis(int $organizerProfileId): array
 
         $totalEvents    = (int)($evtRow['total_events'] ?? 0);
         $totalCapacity  = (int)($evtRow['total_capacity'] ?? 0);
-        $totalSeatsSold = (int)($evtRow['total_seats_sold'] ?? 0);
 
-        // 2. Gross revenue earned by organizer
-        $revStmt = $pdo->prepare("
-            SELECT COALESCE(SUM(b.total), 0) AS gross_revenue
+        // Confirmed seats only: opening capacity or temporary pending holds are
+        // not sales.
+        $seatStmt = $pdo->prepare("
+            SELECT COALESCE(SUM(b.seats), 0)
             FROM bookings b
             JOIN events e ON b.event_id = e.event_id
             WHERE e.organizer_id = :org_id AND b.status = 'confirmed'
+        ");
+        $seatStmt->execute([':org_id' => $organizerProfileId]);
+        $totalSeatsSold = (int)$seatStmt->fetchColumn();
+
+        // 2. Gross revenue earned by organizer (verified payments only)
+        $revStmt = $pdo->prepare("
+            SELECT COALESCE(SUM(p.amount), 0) AS gross_revenue
+            FROM payments p
+            JOIN bookings b ON p.booking_id = b.booking_id
+            JOIN events e ON b.event_id = e.event_id
+            WHERE e.organizer_id = :org_id AND p.status = 'success'
         ");
         $revStmt->execute([':org_id' => $organizerProfileId]);
         $grossRevenue = (float)$revStmt->fetchColumn();
@@ -271,8 +287,10 @@ function get_organizer_dashboard_kpis(int $organizerProfileId): array
             SELECT 
                 e.event_id, e.title, e.category, e.venue, e.start_date, e.price,
                 e.capacity, e.seats_available, e.status,
-                (e.capacity - e.seats_available) AS seats_booked,
-                COALESCE((SELECT SUM(b.total) FROM bookings b WHERE b.event_id = e.event_id AND b.status = 'confirmed'), 0) AS event_revenue,
+                COALESCE((SELECT SUM(b.seats) FROM bookings b WHERE b.event_id = e.event_id AND b.status = 'confirmed'), 0) AS seats_booked,
+                COALESCE((SELECT SUM(p.amount) FROM payments p
+                          JOIN bookings b2 ON p.booking_id = b2.booking_id
+                          WHERE b2.event_id = e.event_id AND p.status = 'success'), 0) AS event_revenue,
                 COALESCE((SELECT COUNT(*) FROM checkins c WHERE c.event_id = e.event_id), 0) AS event_checkins
             FROM events e
             WHERE e.organizer_id = :org_id
@@ -466,8 +484,8 @@ function export_bookings_csv(?int $organizerId = null): void
         }
     }
 
-    if (!$pdo && empty($rows)) {
-        // Fallback mock export only when DB is unavailable
+    if (!$pdo && empty($rows) && app_is_local()) {
+        // Local preview only; a public host exports real data or nothing.
         $rows = [
             [
                 'booking_ref'     => 'EVT-2026-9481',
@@ -542,7 +560,7 @@ function export_attendees_csv(int $eventId): void
         }
     }
 
-    if (!$pdo && empty($rows)) {
+    if (app_is_local() && !$pdo && empty($rows)) {
         $rows = [
             [
                 'booking_ref'   => 'EVT-2026-9481',

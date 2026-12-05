@@ -9,6 +9,15 @@ if (!defined('APP_NAME')) {
 }
 
 /**
+ * Whether the application is running in the local/assessment environment.
+ * Mock data is only acceptable for local demos, never for a public host.
+ */
+function app_is_local(): bool
+{
+    return defined('APP_IS_LOCAL') && APP_IS_LOCAL;
+}
+
+/**
  * Send standard HTTP security headers (NFR-SEC-009)
  */
 function send_security_headers(): void

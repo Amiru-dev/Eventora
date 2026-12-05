@@ -48,7 +48,9 @@ if ($dbEvent && ($dbEvent['status'] ?? '') === 'published') {
         'image_url'        => $imageUrl
     ];
 } else {
-    if (get_db_connection()) {
+    // The sample event is a local UI preview only. A live deployment must
+    // return a real 404 rather than invented event content.
+    if (get_db_connection() || !app_is_local()) {
         http_response_code(404);
         include __DIR__ . '/../404.php';
         exit;

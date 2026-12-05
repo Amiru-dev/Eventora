@@ -30,6 +30,14 @@ function can_user_review_event(int $userId, int $eventId): array
 {
     $pdo = get_db_connection();
     if (!$pdo) {
+        if (!app_is_local()) {
+            return [
+                'can_review'      => false,
+                'reason'          => 'unavailable',
+                'message'         => 'Could not check review eligibility at this time.',
+                'existing_review' => null
+            ];
+        }
         return [
             'can_review'      => true,
             'reason'          => null,
@@ -148,8 +156,7 @@ function submit_event_review(int $userId, int $eventId, int $rating, ?string $co
 
     $pdo = get_db_connection();
     if (!$pdo) {
-        // Fallback test success
-        return ['success' => true, 'review_id' => 999, 'error' => null];
+        return ['success' => false, 'review_id' => null, 'error' => 'The review service is temporarily unavailable. Please try again.'];
     }
 
     try {
@@ -227,6 +234,14 @@ function get_event_rating_summary(int $eventId): array
 {
     $pdo = get_db_connection();
     if (!$pdo) {
+        if (!app_is_local()) {
+            return [
+                'average_rating' => 0.0,
+                'total_reviews'  => 0,
+                'breakdown'      => [5 => 0, 4 => 0, 3 => 0, 2 => 0, 1 => 0],
+                'percentages'    => [5 => 0.0, 4 => 0.0, 3 => 0.0, 2 => 0.0, 1 => 0.0]
+            ];
+        }
         return [
             'average_rating' => 4.8,
             'total_reviews'  => 5,
@@ -294,7 +309,7 @@ function get_event_rating_summary(int $eventId): array
 function toggle_review_visibility(int $reviewId): bool
 {
     $pdo = get_db_connection();
-    if (!$pdo) return true;
+    if (!$pdo) return false;
 
     try {
         $stmt = $pdo->prepare("
