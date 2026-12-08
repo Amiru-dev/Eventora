@@ -518,11 +518,14 @@
                     .then(function (data) {
                         if (data && data.valid) {
                             activePromoCode = code;
+                            // api/promos.php returns the flat shape produced by
+                            // validate_promo_code(): discount_type, discount_value,
+                            // discount_amount, min_spend and max_discount.
                             activePromoData = data.promo || {
-                                discount_type: 'fixed',
-                                discount_value: data.discount || 0,
-                                min_spend: 0,
-                                max_discount_cap: 0
+                                discount_type: data.discount_type || 'fixed',
+                                discount_value: parseFloat(data.discount_value != null ? data.discount_value : (data.discount_amount || 0)),
+                                min_spend: parseFloat(data.min_spend || 0),
+                                max_discount_cap: parseFloat(data.max_discount || 0)
                             };
                             setValid(promoInput);
                         } else {

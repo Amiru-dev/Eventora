@@ -7,8 +7,30 @@ require_once __DIR__ . '/../../config/app.php';
 require_once __DIR__ . '/../../includes/auth.php';
 require_once __DIR__ . '/../../includes/helpers.php';
 require_once __DIR__ . '/../../includes/reports.php';
+require_once __DIR__ . '/../../includes/payments.php';
 
 require_role('admin');
+
+$adminUser = current_user();
+
+// Complete a manual refund only after the money has been returned through
+// PayHere. Successful cancellations now enter 'refund_pending' instead of
+// claiming the money was already refunded.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'mark_refunded') {
+    if (!verify_csrf_token()) {
+        set_flash_message('danger', 'Security token invalid. Please try again.');
+    } else {
+        $paymentId = (int)($_POST['payment_id'] ?? 0);
+
+        if ($paymentId > 0) {
+            $result = mark_payment_refunded($paymentId, (int)$adminUser['user_id']);
+            $flashType = $result['success'] ? 'success' : (!empty($result['retry']) ? 'danger' : 'warning');
+            set_flash_message($flashType, $result['message']);
+        }
+    }
+
+    redirect(APP_URL . '/pages/admin/dashboard.php');
+}
 
 $pageTitle = 'Administrator Command Center · ' . APP_NAME;
 $activePage = 'admin_dashboard';
@@ -71,6 +93,16 @@ include __DIR__ . '/../../templates/header.php';
                 <i class="bi bi-check-circle-fill text-success fs-5"></i>
                 <div>
                     <strong>All Caught Up:</strong> No pending organizer applications or event submissions awaiting review.
+                </div>
+            </div>
+            <?php endif; ?>
+
+            <?php if ((int)$kpis['pending_refunds'] > 0): ?>
+            <div class="alert alert-info border-0 shadow-sm d-flex align-items-center gap-2 p-3 mb-4">
+                <i class="bi bi-cash-coin text-info fs-5"></i>
+                <div>
+                    <strong>Refunds Awaiting Processing:</strong>
+                    <?php echo (int)$kpis['pending_refunds']; ?> payment(s) must be returned through PayHere, then marked as refunded in the table below.
                 </div>
             </div>
             <?php endif; ?>
@@ -176,6 +208,10 @@ include __DIR__ . '/../../templates/header.php';
                                 <span>Cancelled Bookings:</span>
                                 <strong class="text-danger"><?php echo (int)$kpis['cancelled_bookings']; ?></strong>
                             </div>
+                            <div class="d-flex justify-content-between small text-muted mt-1">
+                                <span>Refunds Awaiting Processing:</span>
+                                <strong class="<?php echo (int)$kpis['pending_refunds'] > 0 ? 'text-warning' : 'text-muted'; ?>"><?php echo (int)$kpis['pending_refunds']; ?></strong>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -196,13 +232,14 @@ include __DIR__ . '/../../templates/header.php';
                                 <th scope="col">Amount</th>
                                 <th scope="col">Status</th>
                                 <th scope="col">Verification</th>
+                                <th scope="col">Refund</th>
                                 <th scope="col">Date/Time</th>
                             </tr>
                         </thead>
                         <tbody>
                             <?php if (empty($kpis['recent_transactions'])): ?>
                                 <tr>
-                                    <td colspan="6" class="text-center text-muted py-4">No recent payment transactions recorded.</td>
+                                    <td colspan="7" class="text-center text-muted py-4">No recent payment transactions recorded.</td>
                                 </tr>
                             <?php else: ?>
                                 <?php foreach ($kpis['recent_transactions'] as $tx): ?>
@@ -218,11 +255,35 @@ include __DIR__ . '/../../templates/header.php';
                                                 <span class="badge badge-status badge-confirmed">Success</span>
                                             <?php elseif ($tx['status'] === 'pending'): ?>
                                                 <span class="badge badge-status badge-pending">Pending</span>
+                                            <?php elseif ($tx['status'] === 'refund_pending'): ?>
+                                                <span class="badge badge-status badge-pending">Refund Pending</span>
+                                            <?php elseif ($tx['status'] === 'refunded'): ?>
+                                                <span class="badge badge-status badge-cancelled">Refunded</span>
                                             <?php else: ?>
                                                 <span class="badge badge-status badge-cancelled"><?php echo e(ucfirst($tx['status'])); ?></span>
                                             <?php endif; ?>
                                         </td>
-                                        <td><span class="text-success small"><i class="bi bi-shield-check"></i> MD5 Verified</span></td>
+                                        <td>
+                                            <?php if (!empty($tx['hash_verified'])): ?>
+                                                <span class="text-success small"><i class="bi bi-shield-check"></i> MD5 Verified</span>
+                                            <?php elseif ($tx['hash_verified'] !== null): ?>
+                                                <span class="text-warning small"><i class="bi bi-exclamation-triangle"></i> Unverified</span>
+                                            <?php else: ?>
+                                                <span class="text-muted small"><i class="bi bi-dash-circle"></i> Not verified</span>
+                                            <?php endif; ?>
+                                        </td>
+                                        <td>
+                                            <?php if ($tx['status'] === 'refund_pending'): ?>
+                                                <form method="post" class="d-inline" onsubmit="return confirm('Mark this payment as refunded? Only do this after the money has been returned through PayHere.');">
+                                                    <?php echo csrf_field(); ?>
+                                                    <input type="hidden" name="action" value="mark_refunded">
+                                                    <input type="hidden" name="payment_id" value="<?php echo (int)$tx['payment_id']; ?>">
+                                                    <button type="submit" class="btn btn-sm btn-outline-success">Mark Refunded</button>
+                                                </form>
+                                            <?php else: ?>
+                                                <span class="text-muted">—</span>
+                                            <?php endif; ?>
+                                        </td>
                                         <td><?php echo e(format_datetime($tx['created_at'])); ?></td>
                                     </tr>
                                 <?php endforeach; ?>

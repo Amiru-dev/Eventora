@@ -62,6 +62,9 @@ function create_event(int $organizerProfileId, array $data): array
     if ($startTs === false || $endTs === false) {
         return ['success' => false, 'error' => 'Invalid date format provided.'];
     }
+    if ($startTs <= time()) {
+        return ['success' => false, 'error' => 'Event start date/time must be in the future.'];
+    }
     if ($endTs <= $startTs) {
         return ['success' => false, 'error' => 'End date/time must be after the event start time.'];
     }
@@ -189,6 +192,9 @@ function update_event(int $eventId, int $organizerProfileId, array $data, bool $
         $endTs   = strtotime($endDate);
         if ($startTs === false || $endTs === false) {
             return ['success' => false, 'error' => 'Invalid date format provided.'];
+        }
+        if ($startTs <= time()) {
+            return ['success' => false, 'error' => 'Event start date/time must be in the future.'];
         }
         if ($endTs <= $startTs) {
             return ['success' => false, 'error' => 'End date/time must be after the event start time.'];
@@ -516,9 +522,16 @@ function admin_approve_event(int $eventId, int $adminUserId): bool
         $pdo->beginTransaction();
 
         // Lock the event so approval cannot race with a booking or capacity edit.
-        $lockStmt = $pdo->prepare("SELECT event_id FROM events WHERE event_id = :event_id LIMIT 1 FOR UPDATE");
+        $lockStmt = $pdo->prepare("SELECT event_id, start_date FROM events WHERE event_id = :event_id LIMIT 1 FOR UPDATE");
         $lockStmt->execute([':event_id' => $eventId]);
-        if ($lockStmt->fetchColumn() === false) {
+        $eventToApprove = $lockStmt->fetch();
+        if (!$eventToApprove) {
+            $pdo->rollBack();
+            return false;
+        }
+
+        // Never publish an event whose start date has already passed.
+        if (strtotime((string)$eventToApprove['start_date']) <= time()) {
             $pdo->rollBack();
             return false;
         }
@@ -690,6 +703,16 @@ function admin_set_event_status(int $eventId, string $status, int $adminUserId):
             return false;
         }
 
+        // Publishing a past event would make it invisible to the public API and
+        // unbookable. Only guard a real transition into the published state.
+        if ($status === 'published'
+            && $event['status'] !== 'published'
+            && strtotime((string)$event['start_date']) <= time()
+        ) {
+            $pdo->rollBack();
+            return false;
+        }
+
         $stmt = $pdo->prepare("
             UPDATE events SET
                 status = :status,
@@ -747,8 +770,9 @@ function admin_set_event_status(int $eventId, string $status, int $adminUserId):
             }
 
             // 2. A cancelled event can no longer admit confirmed attendees.
-            //    Refund the verified payments and void active tickets. Archived
-            //    or suspended historical bookings remain intact for reporting.
+            //    Queue verified payments for a manual refund and void active
+            //    tickets. Archived or suspended historical bookings remain
+            //    intact for reporting.
             if ($status === 'cancelled') {
                 $confirmedStmt = $pdo->prepare("
                     SELECT booking_id, promo_code_id
@@ -772,7 +796,7 @@ function admin_set_event_status(int $eventId, string $status, int $adminUserId):
                     $cancelledConfirmed++;
 
                     $pdo->prepare("
-                        UPDATE payments SET status = 'refunded', updated_at = NOW()
+                        UPDATE payments SET status = 'refund_pending', updated_at = NOW()
                         WHERE booking_id = :bid AND status = 'success'
                     ")->execute([':bid' => (int)$confirmed['booking_id']]);
 

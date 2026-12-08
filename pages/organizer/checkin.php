@@ -413,6 +413,24 @@ document.addEventListener('DOMContentLoaded', function() {
             resultSub.innerHTML = `<span class="text-dark">${escapeHtml(msg)}</span>`;
             tokenInput.select();
 
+        } else if (result === 'TOO_EARLY') {
+            resultContainer.className = 'card border-0 shadow-sm border-start border-4 border-warning';
+            resultIconBox.className = 'stat-card-icon stat-icon-warning flex-shrink-0';
+            resultIcon.className = 'bi bi-clock-history fs-4';
+            resultHeading.className = 'd-block fw-bold text-warning';
+            resultHeading.textContent = 'CHECK-IN NOT OPEN';
+            resultSub.innerHTML = `<span class="text-dark">${escapeHtml(msg)}</span>`;
+            tokenInput.select();
+
+        } else if (result === 'EVENT_ENDED') {
+            resultContainer.className = 'card border-0 shadow-sm border-start border-4 border-danger';
+            resultIconBox.className = 'stat-card-icon stat-icon-danger flex-shrink-0';
+            resultIcon.className = 'bi bi-calendar-x fs-4';
+            resultHeading.className = 'd-block fw-bold text-danger';
+            resultHeading.textContent = 'CHECK-IN CLOSED';
+            resultSub.innerHTML = `<span class="text-dark">${escapeHtml(msg)}</span>`;
+            tokenInput.select();
+
         } else {
             resultContainer.className = 'card border-0 shadow-sm border-start border-4 border-danger';
             resultIconBox.className = 'stat-card-icon stat-icon-danger flex-shrink-0';

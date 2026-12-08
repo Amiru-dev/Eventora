@@ -220,12 +220,13 @@ function process_payhere_notification(array $postData): array
         $eventIsOpen   = (in_array($eventStatus, ['published', 'pending_approval'], true)
                           && strtotime($eventStart) > time());
 
-        // 3. IDEMPOTENCY (FR-PAY-006): a verified success is terminal for
-        //    duplicate success/pending/failure callbacks, but a chargeback
-        //    (-3) must still be allowed to reverse the booking.
-        if ($payment['status'] === 'success' && $statusCode !== -3) {
+        // 3. IDEMPOTENCY (FR-PAY-006): a verified success, a pending manual
+        //    refund, or a completed refund is terminal for duplicate
+        //    success/pending/failure callbacks, but a chargeback (-3) must
+        //    still be allowed to reverse the booking.
+        if (in_array($payment['status'], ['success', 'refund_pending', 'refunded'], true) && $statusCode !== -3) {
             $pdo->commit();
-            return ['success' => true, 'message' => 'Duplicate notification ignored (idempotent confirmation).', 'http_code' => 200];
+            return ['success' => true, 'message' => 'Duplicate notification ignored (payment already finalized).', 'http_code' => 200];
         }
 
         // 4. PENDING (status_code = 0): acknowledge without touching booking state.
@@ -264,7 +265,7 @@ function process_payhere_notification(array $postData): array
             if ($bookingStatus === 'confirmed') {
                 $updPay = $pdo->prepare("
                     UPDATE payments SET
-                        status = 'refunded',
+                        status = 'refund_pending',
                         payhere_tx_ref = :txref,
                         response_code = 2,
                         hash_verified = 1,
@@ -284,7 +285,7 @@ function process_payhere_notification(array $postData): array
             if ($bookingStatus === 'cancelled') {
                 $updPay = $pdo->prepare("
                     UPDATE payments SET
-                        status = 'refunded',
+                        status = 'refund_pending',
                         payhere_tx_ref = :txref,
                         response_code = 2,
                         hash_verified = 1,
@@ -308,7 +309,7 @@ function process_payhere_notification(array $postData): array
                 if (!$eventIsOpen) {
                     $updPay = $pdo->prepare("
                         UPDATE payments SET
-                            status = 'refunded',
+                            status = 'refund_pending',
                             payhere_tx_ref = :txref,
                             response_code = 2,
                             hash_verified = 1,
@@ -340,7 +341,7 @@ function process_payhere_notification(array $postData): array
                 if ($reAlloc->rowCount() === 0) {
                     $updPay = $pdo->prepare("
                         UPDATE payments SET
-                            status = 'refunded',
+                            status = 'refund_pending',
                             payhere_tx_ref = :txref,
                             response_code = 2,
                             hash_verified = 1,
@@ -386,7 +387,7 @@ function process_payhere_notification(array $postData): array
 
                     $updPay = $pdo->prepare("
                         UPDATE payments SET
-                            status = 'refunded',
+                            status = 'refund_pending',
                             payhere_tx_ref = :txref,
                             response_code = 2,
                             hash_verified = 1,
@@ -406,7 +407,7 @@ function process_payhere_notification(array $postData): array
                 // Unknown/terminal booking state: never guess, refund instead.
                 $updPay = $pdo->prepare("
                     UPDATE payments SET
-                        status = 'refunded',
+                        status = 'refund_pending',
                         payhere_tx_ref = :txref,
                         response_code = 2,
                         hash_verified = 1,
@@ -636,4 +637,65 @@ function simulate_sandbox_payment_callback(string $orderRef, float $amount, int 
     ];
 
     return process_payhere_notification($simulatedPost);
+}
+
+/**
+ * Complete a refund after the money has actually been returned via PayHere.
+ * Only payments already in the 'refund_pending' queue can be completed, so a
+ * cancellation or duplicate charge never claims a refund that did not happen.
+ *
+ * @param int $paymentId
+ * @param int $adminUserId
+ * @return array ['success' => bool, 'message' => string, 'retry' => bool]
+ */
+function mark_payment_refunded(int $paymentId, int $adminUserId): array
+{
+    $pdo = get_db_connection();
+    if (!$pdo) {
+        return ['success' => false, 'message' => 'The refund service is temporarily unavailable.', 'retry' => true];
+    }
+
+    try {
+        $pdo->beginTransaction();
+
+        $lookup = $pdo->prepare("
+            SELECT order_ref FROM payments
+            WHERE payment_id = :pid AND status = 'refund_pending'
+            LIMIT 1 FOR UPDATE
+        ");
+        $lookup->execute([':pid' => $paymentId]);
+        $orderRef = $lookup->fetchColumn();
+
+        if ($orderRef === false) {
+            $pdo->rollBack();
+            return ['success' => false, 'message' => 'Payment not found or not awaiting a refund.', 'retry' => false];
+        }
+
+        $upd = $pdo->prepare("
+            UPDATE payments
+            SET status = 'refunded', refunded_at = NOW(), updated_at = NOW()
+            WHERE payment_id = :pid AND status = 'refund_pending'
+        ");
+        $upd->execute([':pid' => $paymentId]);
+
+        if ($upd->rowCount() === 0) {
+            $pdo->rollBack();
+            return ['success' => false, 'message' => 'That payment is no longer awaiting a refund.', 'retry' => false];
+        }
+
+        $pdo->commit();
+
+        log_audit_action($adminUserId, 'payment.refund_completed', 'payment', $paymentId, [
+            'order_ref' => $orderRef
+        ]);
+
+        return ['success' => true, 'message' => 'Payment marked as refunded: ' . $orderRef, 'retry' => false];
+
+    } catch (\PDOException $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('mark_payment_refunded error: ' . $e->getMessage());
+        return ['success' => false, 'message' => 'Could not update the refund status. Please try again.', 'retry' => true];
+    }
 }

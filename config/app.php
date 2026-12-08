@@ -46,6 +46,10 @@ define('DISCOUNT_STACKING', false);          // BR-12: No stacking — apply bes
 // --- Waitlist Rules ---
 define('WAITLIST_OFFER_MINUTES', 30);        // BR-13: Waitlist offer expiry time
 
+// --- Venue Check-in Rules ---
+define('CHECKIN_OPENS_HOURS_BEFORE', 2);     // Admission opens this many hours before the event
+define('CHECKIN_CLOSES_HOURS_AFTER', 2);     // Admission closes this many hours after the event ends
+
 // --- Review Rules ---
 define('REVIEW_MIN_RATING', 1);              // FR-REV-003
 define('REVIEW_MAX_RATING', 5);              // FR-REV-003

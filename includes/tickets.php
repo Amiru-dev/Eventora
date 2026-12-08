@@ -316,6 +316,32 @@ function verify_and_checkin_ticket(string $token, int $staffUserId, ?int $expect
         ];
     }
 
+    // Enforce the venue admission window so tickets cannot be admitted days
+    // before the event or after it has finished (FR-TKT-003, BR-16).
+    $nowTs       = time();
+    $eventStartTs = !empty($ticket['start_date']) ? strtotime((string)$ticket['start_date']) : false;
+    $eventEndTs   = !empty($ticket['end_date']) ? strtotime((string)$ticket['end_date']) : false;
+    $opensBefore  = defined('CHECKIN_OPENS_HOURS_BEFORE') ? max(0, (int)CHECKIN_OPENS_HOURS_BEFORE) : 2;
+    $closesAfter  = defined('CHECKIN_CLOSES_HOURS_AFTER') ? max(0, (int)CHECKIN_CLOSES_HOURS_AFTER) : 2;
+
+    if ($eventStartTs !== false && $nowTs < $eventStartTs - ($opensBefore * 3600)) {
+        $opensAt = date('Y-m-d H:i:s', $eventStartTs - ($opensBefore * 3600));
+        return [
+            'result'  => 'TOO_EARLY',
+            'message' => 'Check-in has not opened yet. Admission opens at ' . format_datetime($opensAt) . '.',
+            'ticket'  => $ticket
+        ];
+    }
+
+    if ($eventEndTs !== false && $nowTs > $eventEndTs + ($closesAfter * 3600)) {
+        $closedAt = date('Y-m-d H:i:s', $eventEndTs + ($closesAfter * 3600));
+        return [
+            'result'  => 'EVENT_ENDED',
+            'message' => 'Check-in for this event closed at ' . format_datetime($closedAt) . '.',
+            'ticket'  => $ticket
+        ];
+    }
+
     // Process Check-in (BR-16: Exactly once)
     $pdo = get_db_connection();
     if (!$pdo) {

@@ -194,8 +194,8 @@ include __DIR__ . '/../../templates/header.php';
                         <!-- Dates & Times (Asia/Colombo) -->
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
-                                <label for="start_date" class="form-label">Start Date & Time (Asia/Colombo)</label>
-                                <input type="datetime-local" class="form-control" id="start_date" name="start_date" value="<?php echo e($formData['start_date']); ?>" required>
+                                <label for="start_date" class="form-label">Start Date &amp; Time (Asia/Colombo)</label>
+                                <input type="datetime-local" class="form-control" id="start_date" name="start_date" value="<?php echo e($formData['start_date']); ?>" min="<?php echo date('Y-m-d\TH:i'); ?>" required>
                                 <div class="invalid-feedback">Valid start time is required.</div>
                             </div>
                             <div class="col-md-6">

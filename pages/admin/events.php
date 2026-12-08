@@ -32,7 +32,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (admin_approve_event($eventId, $adminId)) {
                     set_flash_message('success', "Event #{$eventId} approved and published to public catalog.");
                 } else {
-                    set_flash_message('danger', "Could not approve Event #{$eventId}.");
+                    set_flash_message('danger', "Could not approve Event #{$eventId}. It may have already started or no longer exists.");
                 }
             } elseif ($action === 'reject') {
                 $reason = trim($_POST['rejection_reason'] ?? 'Event does not meet campus criteria.');
@@ -48,6 +48,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } elseif ($action === 'publish') {
                 if (admin_set_event_status($eventId, 'published', $adminId)) {
                     set_flash_message('success', "Event #{$eventId} republished successfully.");
+                } else {
+                    set_flash_message('warning', "Could not republish Event #{$eventId}. It may have already started.");
                 }
             }
         }

@@ -88,15 +88,15 @@ function can_user_review_event(int $userId, int $eventId): array
             ];
         }
 
-        // 3. Check attendance requirement (checked-in OR event has started)
+        // 3. Check attendance requirement (checked-in OR event has concluded)
         $hasCheckin = !empty($booking['has_checkin']);
-        $hasStarted = strtotime($booking['start_date']) <= time();
+        $hasConcluded = strtotime($booking['end_date']) <= time();
 
-        if (!$hasCheckin && !$hasStarted) {
+        if (!$hasCheckin && !$hasConcluded) {
             return [
                 'can_review'      => false,
-                'reason'          => 'event_not_started',
-                'message'         => 'You can submit a review once the event has started or after venue check-in.',
+                'reason'          => 'event_not_concluded',
+                'message'         => 'You can submit a review after the event concludes or once you have checked in at the venue.',
                 'existing_review' => null
             ];
         }

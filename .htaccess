@@ -8,7 +8,7 @@ Options -Indexes -MultiViews
 DirectoryIndex index.php
 
 # --- Deny access to sensitive files ---
-<FilesMatch "(^\.|\.(env|example|sql|md|log|ini|dist|bak|old|orig|swp|tmp|sh|bat|ps1|yml|yaml|lock|json|xml|txt)$)">
+<FilesMatch "(^\.|\.(env|example|sql|md|log|ini|dist|bak|old|orig|swp|tmp|sh|bat|ps1|yml|yaml|lock)$|^(composer\.(json|lock)|package(-lock)?\.json|phpunit\.xml(\.dist)?)$)">
     <IfModule mod_authz_core.c>
         Require all denied
     </IfModule>

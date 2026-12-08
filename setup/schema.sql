@@ -165,11 +165,12 @@ CREATE TABLE IF NOT EXISTS `payments` (
     `booking_id`     INT NOT NULL,
     `amount`         DECIMAL(10,2) NOT NULL,
     `currency`       VARCHAR(3) NOT NULL DEFAULT 'LKR',
-    `status`         ENUM('pending', 'success', 'failed', 'cancelled', 'refunded') NOT NULL DEFAULT 'pending',
+    `status`         ENUM('pending', 'success', 'failed', 'cancelled', 'refund_pending', 'refunded') NOT NULL DEFAULT 'pending',
     `payhere_tx_ref` VARCHAR(100) DEFAULT NULL,
     `response_code`  INT DEFAULT NULL,
     `hash_verified`  TINYINT(1) DEFAULT NULL,
     `paid_at`        DATETIME DEFAULT NULL,
+    `refunded_at`    DATETIME DEFAULT NULL,
     `created_at`     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at`     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
 

@@ -674,8 +674,9 @@ function cancel_booking(int $bookingId, int $userId): array
         ");
         $tktCancel->execute([':bid' => $bookingId]);
 
-        // 3. Cancel pending attempts and record successful payments as refunded.
-        //    A verified payment must not stay 'success' after its booking is cancelled.
+        // 3. Cancel pending attempts and move successful payments into the
+        //    manual refund queue. Only an admin-confirmed refund becomes
+        //    'refunded', so the ledger never claims money was returned early.
         $payCancel = $pdo->prepare("
             UPDATE payments
             SET status = 'cancelled', updated_at = NOW()
@@ -685,11 +686,11 @@ function cancel_booking(int $bookingId, int $userId): array
 
         $payRefund = $pdo->prepare("
             UPDATE payments
-            SET status = 'refunded', updated_at = NOW()
+            SET status = 'refund_pending', updated_at = NOW()
             WHERE booking_id = :bid AND status = 'success'
         ");
         $payRefund->execute([':bid' => $bookingId]);
-        $refundRecorded = $payRefund->rowCount() > 0;
+        $refundPending = $payRefund->rowCount() > 0;
 
         // 4. Decrement promo code usage if one was applied
         if (!empty($booking['promo_code_id'])) {
@@ -715,10 +716,10 @@ function cancel_booking(int $bookingId, int $userId): array
         log_audit_action($userId, 'booking.cancelled', 'booking', $bookingId, [
             'booking_ref'      => $booking['booking_ref'],
             'seats'            => (int)$booking['seats'],
-            'refund_recorded'  => $refundRecorded
+            'refund_pending'   => $refundPending
         ]);
 
-        return ['success' => true, 'error' => null];
+        return ['success' => true, 'error' => null, 'refund_pending' => $refundPending];
 
     } catch (PDOException $e) {
         if (isset($pdo) && $pdo->inTransaction()) {

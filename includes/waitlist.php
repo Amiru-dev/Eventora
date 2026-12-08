@@ -170,6 +170,14 @@ function leave_waitlist(int $userId, int $eventId): array
     try {
         $pdo->beginTransaction();
 
+        // Canonical lock order: event first, then the waitlist row.
+        $evtStmt = $pdo->prepare("SELECT event_id FROM events WHERE event_id = :eid LIMIT 1 FOR UPDATE");
+        $evtStmt->execute([':eid' => $eventId]);
+        if ($evtStmt->fetchColumn() === false) {
+            $pdo->rollBack();
+            return ['success' => false, 'error' => 'No active waitlist entry found for this event.'];
+        }
+
         $stmt = $pdo->prepare("
             SELECT entry_id, status, seats_requested
             FROM waitlist
@@ -336,6 +344,34 @@ function accept_waitlist_offer(int $userId, int $entryId): array
     try {
         $pdo->beginTransaction();
 
+        // Resolve the event without locking, then acquire locks in the
+        // canonical order used by every waitlist path: events before waitlist
+        // rows. This matches offer_seats_to_waitlist() and avoids deadlocks
+        // with concurrent offer promotions.
+        $lookupStmt = $pdo->prepare("
+            SELECT event_id FROM waitlist
+            WHERE entry_id = :eid AND user_id = :uid
+            LIMIT 1
+        ");
+        $lookupStmt->execute([':eid' => $entryId, ':uid' => $userId]);
+        $lookup = $lookupStmt->fetch();
+
+        if (!$lookup) {
+            $pdo->rollBack();
+            return ['success' => false, 'event_id' => null, 'seats' => 0, 'booking_ref' => null, 'booking_status' => null, 'error' => 'Waitlist entry not found.'];
+        }
+
+        $eventId = (int)$lookup['event_id'];
+
+        $evtStmt = $pdo->prepare("SELECT * FROM events WHERE event_id = :id LIMIT 1 FOR UPDATE");
+        $evtStmt->execute([':id' => $eventId]);
+        $event = $evtStmt->fetch();
+
+        if (!$event) {
+            $pdo->rollBack();
+            return ['success' => false, 'event_id' => null, 'seats' => 0, 'booking_ref' => null, 'booking_status' => null, 'error' => 'This event is no longer accepting bookings.'];
+        }
+
         $fetchStmt = $pdo->prepare("
             SELECT entry_id, event_id, seats_requested, status, offer_expires_at
             FROM waitlist
@@ -354,8 +390,7 @@ function accept_waitlist_offer(int $userId, int $entryId): array
             return ['success' => false, 'event_id' => null, 'seats' => 0, 'booking_ref' => null, 'booking_status' => null, 'error' => 'No active seat offer found on this entry.'];
         }
 
-        $eventId = (int)$entry['event_id'];
-        $seats   = max(1, (int)$entry['seats_requested']);
+        $seats = max(1, (int)$entry['seats_requested']);
 
         if (!empty($entry['offer_expires_at']) && strtotime($entry['offer_expires_at']) < time()) {
             // Release the held seats and let the next waiter take over.
@@ -370,12 +405,8 @@ function accept_waitlist_offer(int $userId, int $entryId): array
             return ['success' => false, 'event_id' => null, 'seats' => 0, 'booking_ref' => null, 'booking_status' => null, 'error' => 'Your offer has expired. Please re-join the waitlist.'];
         }
 
-        // Lock the event and revalidate it before creating the booking.
-        $evtStmt = $pdo->prepare("SELECT * FROM events WHERE event_id = :id LIMIT 1 FOR UPDATE");
-        $evtStmt->execute([':id' => $eventId]);
-        $event = $evtStmt->fetch();
-
-        if (!$event || $event['status'] !== 'published' || strtotime($event['start_date']) <= time()) {
+        // The event row is already locked; revalidate it before creating the booking.
+        if ($event['status'] !== 'published' || strtotime($event['start_date']) <= time()) {
             $upd = $pdo->prepare("UPDATE waitlist SET status = 'expired', offer_expires_at = NULL WHERE entry_id = :id AND status = 'offered'");
             $upd->execute([':id' => $entryId]);
             release_waitlist_hold($pdo, $eventId, $seats);
@@ -471,6 +502,29 @@ function decline_waitlist_offer(int $userId, int $entryId): array
     try {
         $pdo->beginTransaction();
 
+        // Lock the event first (canonical order), then the waitlist entry.
+        $lookupStmt = $pdo->prepare("
+            SELECT event_id FROM waitlist
+            WHERE entry_id = :eid AND user_id = :uid
+            LIMIT 1
+        ");
+        $lookupStmt->execute([':eid' => $entryId, ':uid' => $userId]);
+        $lookup = $lookupStmt->fetch();
+
+        if (!$lookup) {
+            $pdo->rollBack();
+            return ['success' => false, 'error' => 'No active offer found to decline.'];
+        }
+
+        $eventId = (int)$lookup['event_id'];
+
+        $evtStmt = $pdo->prepare("SELECT event_id FROM events WHERE event_id = :eid LIMIT 1 FOR UPDATE");
+        $evtStmt->execute([':eid' => $eventId]);
+        if ($evtStmt->fetchColumn() === false) {
+            $pdo->rollBack();
+            return ['success' => false, 'error' => 'This event is no longer available.'];
+        }
+
         $evStmt = $pdo->prepare("
             SELECT entry_id, event_id, seats_requested, status
             FROM waitlist
@@ -485,8 +539,7 @@ function decline_waitlist_offer(int $userId, int $entryId): array
             return ['success' => false, 'error' => 'No active offer found to decline.'];
         }
 
-        $eventId = (int)$entry['event_id'];
-        $seats   = (int)$entry['seats_requested'];
+        $seats = (int)$entry['seats_requested'];
 
         clear_prior_waitlist_status($pdo, $userId, $eventId, 'declined');
 
@@ -660,63 +713,84 @@ function expire_waitlist_offers(): array
         return ['expired' => 0, 'promoted' => 0];
     }
 
-    try {
-        $pdo->beginTransaction();
+    $expiredCount = 0;
+    $releasedByEvent = [];
 
-        $expiredStmt = $pdo->prepare("
-            SELECT entry_id, user_id, event_id, seats_requested
+    try {
+        // Find candidate events without taking row locks first. Each event is
+        // processed in its own transaction, locking the event before its
+        // waitlist rows to match the canonical lock order.
+        $candidateStmt = $pdo->query("
+            SELECT DISTINCT event_id
             FROM waitlist
             WHERE status = 'offered' AND offer_expires_at IS NOT NULL AND offer_expires_at <= NOW()
-            FOR UPDATE
         ");
-        $expiredStmt->execute();
-        $expiredEntries = $expiredStmt->fetchAll();
+        $candidateEventIds = $candidateStmt->fetchAll(\PDO::FETCH_COLUMN);
 
-        if (empty($expiredEntries)) {
-            $pdo->commit();
-            return ['expired' => 0, 'promoted' => 0];
-        }
+        foreach ($candidateEventIds as $candidateEventId) {
+            $eventId = (int)$candidateEventId;
+            $pdo->beginTransaction();
 
-        $expiredCount = 0;
-        $releasedByEvent = [];
-
-        foreach ($expiredEntries as $exp) {
-            clear_prior_waitlist_status($pdo, (int)$exp['user_id'], (int)$exp['event_id'], 'expired');
-
-            $upd = $pdo->prepare("
-                UPDATE waitlist
-                SET status = 'expired', offer_expires_at = NULL
-                WHERE entry_id = :id AND status = 'offered'
-            ");
-            $upd->execute([':id' => (int)$exp['entry_id']]);
-
-            if ($upd->rowCount() === 0) {
+            $evtStmt = $pdo->prepare("SELECT event_id FROM events WHERE event_id = :eid LIMIT 1 FOR UPDATE");
+            $evtStmt->execute([':eid' => $eventId]);
+            if ($evtStmt->fetchColumn() === false) {
+                $pdo->commit();
                 continue;
             }
 
-            $expiredCount++;
-            $eventId = (int)$exp['event_id'];
-            $seats   = (int)$exp['seats_requested'];
-            release_waitlist_hold($pdo, $eventId, $seats);
-            $releasedByEvent[$eventId] = ($releasedByEvent[$eventId] ?? 0) + $seats;
+            $expiredStmt = $pdo->prepare("
+                SELECT entry_id, user_id, event_id, seats_requested
+                FROM waitlist
+                WHERE event_id = :eid
+                  AND status = 'offered'
+                  AND offer_expires_at IS NOT NULL
+                  AND offer_expires_at <= NOW()
+                FOR UPDATE
+            ");
+            $expiredStmt->execute([':eid' => $eventId]);
+            $expiredEntries = $expiredStmt->fetchAll();
+
+            $releasedSeats = 0;
+
+            foreach ($expiredEntries as $exp) {
+                clear_prior_waitlist_status($pdo, (int)$exp['user_id'], $eventId, 'expired');
+
+                $upd = $pdo->prepare("
+                    UPDATE waitlist
+                    SET status = 'expired', offer_expires_at = NULL
+                    WHERE entry_id = :id AND status = 'offered'
+                ");
+                $upd->execute([':id' => (int)$exp['entry_id']]);
+
+                if ($upd->rowCount() === 0) {
+                    continue;
+                }
+
+                $expiredCount++;
+                $seats = (int)$exp['seats_requested'];
+                release_waitlist_hold($pdo, $eventId, $seats);
+                $releasedSeats += $seats;
+            }
+
+            $pdo->commit();
+
+            if ($releasedSeats > 0) {
+                $releasedByEvent[$eventId] = ($releasedByEvent[$eventId] ?? 0) + $releasedSeats;
+            }
         }
-
-        $pdo->commit();
-
-        $promotedCount = 0;
-        foreach ($releasedByEvent as $eventId => $seats) {
-            $promotedCount += offer_seats_to_waitlist((int)$eventId, (int)$seats);
-        }
-
-        return ['expired' => $expiredCount, 'promoted' => $promotedCount];
-
     } catch (\PDOException $e) {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
         }
         error_log('expire_waitlist_offers error: ' . $e->getMessage());
-        return ['expired' => 0, 'promoted' => 0];
     }
+
+    $promotedCount = 0;
+    foreach ($releasedByEvent as $eventId => $seats) {
+        $promotedCount += offer_seats_to_waitlist((int)$eventId, (int)$seats);
+    }
+
+    return ['expired' => $expiredCount, 'promoted' => $promotedCount];
 }
 
 /**

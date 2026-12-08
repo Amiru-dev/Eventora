@@ -82,6 +82,7 @@ function get_admin_dashboard_kpis(): array
             'confirmed_bookings'    => 0,
             'pending_bookings'      => 0,
             'cancelled_bookings'    => 0,
+            'pending_refunds'       => 0,
             'published_events'      => 0,
             'pending_events'        => 0,
             'pending_organizers'    => 0,
@@ -99,6 +100,10 @@ function get_admin_dashboard_kpis(): array
         //    A cancelled/refunded booking must not remain in revenue.
         $revStmt = $pdo->query("SELECT COALESCE(SUM(amount), 0) FROM payments WHERE status = 'success'");
         $totalRevenue = (float)$revStmt->fetchColumn();
+
+        // 1b. Payments awaiting manual refund processing.
+        $refundStmt = $pdo->query("SELECT COUNT(*) FROM payments WHERE status = 'refund_pending'");
+        $pendingRefunds = (int)$refundStmt->fetchColumn();
 
         // 2. Booking counts by status
         $bkgStmt = $pdo->query("
@@ -159,12 +164,13 @@ function get_admin_dashboard_kpis(): array
         // 8. Recent PayHere Transactions
         $txStmt = $pdo->query("
             SELECT 
-                p.order_ref, p.amount, p.status, p.created_at,
+                p.payment_id, p.order_ref, p.amount, p.status, p.created_at,
+                p.hash_verified, p.response_code,
                 u.name AS user_name, u.email AS user_email
             FROM payments p
             JOIN bookings b ON p.booking_id = b.booking_id
             JOIN users u ON b.user_id = u.user_id
-            ORDER BY p.created_at DESC
+            ORDER BY (p.status = 'refund_pending') DESC, p.created_at DESC
             LIMIT 6
         ");
         $recentTransactions = $txStmt->fetchAll();
@@ -174,6 +180,7 @@ function get_admin_dashboard_kpis(): array
             'confirmed_bookings'    => $bookingCounts['confirmed'],
             'pending_bookings'      => $bookingCounts['pending_payment'],
             'cancelled_bookings'    => $bookingCounts['cancelled'],
+            'pending_refunds'       => $pendingRefunds,
             'published_events'      => $eventCounts['published'],
             'pending_events'        => $pendingEventsCount,
             'pending_organizers'    => $pendingOrgsCount,
@@ -192,6 +199,7 @@ function get_admin_dashboard_kpis(): array
             'confirmed_bookings'    => 0,
             'pending_bookings'      => 0,
             'cancelled_bookings'    => 0,
+            'pending_refunds'       => 0,
             'published_events'      => 0,
             'pending_events'        => 0,
             'pending_organizers'    => 0,
@@ -596,6 +604,7 @@ function get_mock_admin_dashboard_kpis(): array
         'confirmed_bookings'    => 142,
         'pending_bookings'      => 8,
         'cancelled_bookings'    => 5,
+        'pending_refunds'       => 0,
         'published_events'      => 6,
         'pending_events'        => 2,
         'pending_organizers'    => 1,
@@ -611,9 +620,9 @@ function get_mock_admin_dashboard_kpis(): array
             ['category' => 'Sports',   'booking_count' => 10, 'category_revenue' => 17500.00]
         ],
         'recent_transactions'   => [
-            ['order_ref' => 'ORD-2026-98124', 'user_name' => 'Test Student', 'user_email' => 'student@eventora.com', 'amount' => 500.00, 'status' => 'success', 'created_at' => date('Y-m-d H:i:s', strtotime('-1 hour'))],
-            ['order_ref' => 'ORD-2026-98123', 'user_name' => 'Kasun Perera', 'user_email' => 'kasun@niibs.lk', 'amount' => 1000.00, 'status' => 'success', 'created_at' => date('Y-m-d H:i:s', strtotime('-3 hours'))],
-            ['order_ref' => 'ORD-2026-98122', 'user_name' => 'Amali Fernando', 'user_email' => 'amali@niibs.lk', 'amount' => 200.00, 'status' => 'success', 'created_at' => date('Y-m-d H:i:s', strtotime('-6 hours'))]
+            ['payment_id' => 3, 'order_ref' => 'ORD-2026-98124', 'user_name' => 'Test Student', 'user_email' => 'student@eventora.com', 'amount' => 500.00, 'status' => 'success', 'hash_verified' => 1, 'response_code' => 2, 'created_at' => date('Y-m-d H:i:s', strtotime('-1 hour'))],
+            ['payment_id' => 2, 'order_ref' => 'ORD-2026-98123', 'user_name' => 'Kasun Perera', 'user_email' => 'kasun@niibs.lk', 'amount' => 1000.00, 'status' => 'success', 'hash_verified' => 1, 'response_code' => 2, 'created_at' => date('Y-m-d H:i:s', strtotime('-3 hours'))],
+            ['payment_id' => 1, 'order_ref' => 'ORD-2026-98122', 'user_name' => 'Amali Fernando', 'user_email' => 'amali@niibs.lk', 'amount' => 200.00, 'status' => 'success', 'hash_verified' => 1, 'response_code' => 2, 'created_at' => date('Y-m-d H:i:s', strtotime('-6 hours'))]
         ]
     ];
 }

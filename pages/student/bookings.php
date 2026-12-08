@@ -29,7 +29,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($action === 'cancel' && $bookingId > 0) {
             $cancelResult = cancel_booking($bookingId, $userId);
             if ($cancelResult['success']) {
-                set_flash_message('success', 'Your booking reservation was successfully cancelled. Seats have been released back to event capacity.');
+                $cancelMessage = 'Your booking reservation was successfully cancelled. Seats have been released back to event capacity.';
+                if (!empty($cancelResult['refund_pending'])) {
+                    $cancelMessage .= ' Your payment has been queued for refund processing.';
+                }
+                set_flash_message('success', $cancelMessage);
             } else {
                 set_flash_message('danger', $cancelResult['error']);
             }
