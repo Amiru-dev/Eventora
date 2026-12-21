@@ -242,6 +242,45 @@ function format_date(string $datetime, string $format = 'M d, Y · h:i A'): stri
 }
 
 /**
+ * Return the bundled fallback thumbnail URL for an event category.
+ * Used when an organizer has not uploaded an event image.
+ */
+function get_category_thumbnail_url(string $category = ''): string
+{
+    $thumbnails = [
+        'workshop' => 'workshop.jpg',
+        'seminar'  => 'seminar.jpg',
+        'sports'   => 'sports.jpg',
+        'cultural' => 'cultural.jpg',
+        'tech'     => 'tech.jpg',
+        'social'   => 'social.jpg',
+    ];
+
+    $key  = strtolower(trim($category));
+    $file = $thumbnails[$key] ?? 'default.jpg';
+
+    return rtrim(APP_URL, '/') . '/assets/img/categories/' . $file;
+}
+
+/**
+ * Resolve an event's image URL, falling back to its category thumbnail.
+ */
+function resolve_event_image_url(?string $imageUrl, string $category = ''): string
+{
+    $imageUrl = trim((string)$imageUrl);
+
+    if ($imageUrl === '') {
+        return get_category_thumbnail_url($category);
+    }
+
+    if (preg_match('/^https?:\/\//i', $imageUrl)) {
+        return $imageUrl;
+    }
+
+    return rtrim(APP_URL, '/') . '/' . ltrim($imageUrl, '/');
+}
+
+/**
  * Convenient alias for set_flash_message
  */
 function set_flash(string $type, string $message): void

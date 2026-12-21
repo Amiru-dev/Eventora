@@ -33,10 +33,8 @@ try {
         $event['price_formatted'] = ($event['price'] <= 0) ? 'FREE' : format_currency($event['price']);
         $event['start_formatted'] = format_datetime($event['start_date']);
         $event['end_formatted'] = format_datetime($event['end_date']);
-        // Convert relative image paths to full URLs
-        if (!empty($event['image_url']) && !preg_match('/^https?:\/\//i', $event['image_url'])) {
-            $event['image_url'] = APP_URL . '/' . $event['image_url'];
-        }
+        // Convert relative image paths to full URLs, using category thumbnail as fallback
+        $event['image_url'] = resolve_event_image_url($event['image_url'] ?? null, $event['category'] ?? '');
 
         echo json_encode(['success' => true, 'event' => $event], JSON_PRETTY_PRINT);
         exit;
@@ -74,6 +72,6 @@ echo json_encode([
         'max_per_student'  => 5,
         'waitlist_enabled' => 1,
         'description'      => 'Hands-on practical session covering HTML5, CSS3 and JavaScript.',
-        'image_url'        => null
+        'image_url'        => get_category_thumbnail_url('Workshop')
     ]
 ], JSON_PRETTY_PRINT);

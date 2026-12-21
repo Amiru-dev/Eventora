@@ -22,11 +22,8 @@ $reviewsList   = get_event_reviews($eventId);
 // Load event from database (must be published) or fallback mock only if DB is offline
 $dbEvent = get_event_by_id($eventId);
 if ($dbEvent && ($dbEvent['status'] ?? '') === 'published') {
-    // Convert relative image paths to full URLs
-    $imageUrl = $dbEvent['image_url'];
-    if (!empty($imageUrl) && !preg_match('/^https?:\/\//i', $imageUrl)) {
-        $imageUrl = rtrim(APP_URL, '/') . '/' . ltrim($imageUrl, '/');
-    }
+    // Convert relative image paths to full URLs, using category thumbnail as fallback
+    $imageUrl = resolve_event_image_url($dbEvent['image_url'] ?? null, $dbEvent['category'] ?? '');
 
     $event = [
         'id'               => (int)$dbEvent['event_id'],
@@ -72,7 +69,7 @@ if ($dbEvent && ($dbEvent['status'] ?? '') === 'published') {
         'rating_avg'       => $ratingSummary['average_rating'],
         'rating_count'     => $ratingSummary['total_reviews'],
         'description'      => "Kickstart your web development journey! In this intensive 3-hour practical session, students will learn semantic HTML5, modern CSS3 layout using Flexbox and Grid, along with foundational JavaScript interactivity. Each participant will build and style their own university portfolio page.",
-        'image_url'        => null
+        'image_url'        => get_category_thumbnail_url('Workshop')
     ];
 }
 

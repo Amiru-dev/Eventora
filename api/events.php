@@ -163,7 +163,7 @@ try {
             'organizer_name'   => $row['organizer_name'],
             'description'      => $row['description'],
             'icon'             => get_category_icon($row['category']),
-            'image_url'        => $row['image_url'] ? (preg_match('/^https?:\/\//i', $row['image_url']) ? $row['image_url'] : APP_URL . '/' . $row['image_url']) : null
+            'image_url'        => $row['image_url'] ?? null
         ];
     }
 } catch (Exception $e) {
@@ -183,6 +183,7 @@ foreach ($events as &$ev) {
     $ev['price_formatted'] = $ev['is_free'] ? 'FREE' : format_currency($ev['price']);
     $ev['is_sold_out'] = ($ev['seats_available'] <= 0);
     $ev['start_formatted'] = format_datetime($ev['start_date'], 'M d, Y · h:i A');
+    $ev['image_url'] = resolve_event_image_url($ev['image_url'] ?? null, $ev['category'] ?? '');
 }
 unset($ev);
 
