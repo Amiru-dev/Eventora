@@ -14,6 +14,7 @@
 ## Table of Contents
 
 1. [Project Overview](#1-project-overview)
+   - [UI Preview](#ui-preview)
 2. [Architecture & System Design](#2-architecture--system-design)
 3. [Technology Stack](#3-technology-stack)
 4. [15 Progressive Development Levels](#4-15-progressive-development-levels)
@@ -42,6 +43,33 @@
 - **Offline E-Ticketing:** Cryptographically random, opaque ticket tokens rendered as self-contained SVG QR codes with webcam check-in scanner and duplicate-admission prevention.
 - **Transactional Notifications:** Booking confirmations, 24-hour event reminders, approval updates, and waitlist seat offers via PHPMailer + Gmail SMTP.
 - **Security & Integrity:** 100% prepared PDO SQL queries, context-aware HTML escaping, anti-CSRF protection, IP brute-force throttling, CSV formula injection defense, and an immutable audit log.
+
+### UI Preview
+
+![Eventora public homepage showing event search filters and upcoming event cards with image thumbnails](docs/screenshots/homepage.jpg)
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Event Details &amp; Booking</strong><br>
+      <img src="docs/screenshots/event-detail.jpg" alt="Event details page with event image, schedule, reviews and booking panel">
+    </td>
+    <td width="50%" valign="top">
+      <strong>Student Dashboard</strong><br>
+      <img src="docs/screenshots/student-dashboard.jpg" alt="Student dashboard showing booking KPIs, recent bookings and quick actions">
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>QR E-Ticket</strong><br>
+      <img src="docs/screenshots/e-ticket.jpg" alt="Printable QR e-ticket with event and attendee details">
+    </td>
+    <td width="50%" valign="top">
+      <strong>Admin Analytics Dashboard</strong><br>
+      <img src="docs/screenshots/admin-dashboard.jpg" alt="Admin dashboard with KPI cards and Chart.js category booking chart">
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -462,6 +490,8 @@ Eventora/
 ├── index.php                          # Public landing page with AngularJS event exploration
 ├── Eventora_SRS.md                    # Official Software Requirements Specification
 ├── README.md                          # Comprehensive setup & operational guide (NFR-MNT-004)
+├── docs/
+│   └── screenshots/                   # UI screenshots embedded in this README
 ├── .env.example                       # Environment variable template (safe to commit)
 ├── .env                               # Your actual environment variables (gitignored - DO NOT commit)
 │
@@ -556,6 +586,7 @@ Eventora/
 │
 └── assets/                            # Static Frontend Web Assets
     ├── img/
+    │   ├── categories/                # Bundled fallback event thumbnails by category
     │   └── icons/                     # Vector SVG Category Icons (Flaticon design system)
     ├── css/
     │   └── style.css                  # Custom theme, CSS variables, print styles, badges
