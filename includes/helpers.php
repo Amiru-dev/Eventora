@@ -29,7 +29,11 @@ function send_security_headers(): void
     header('X-Content-Type-Options: nosniff');
     header('X-XSS-Protection: 1; mode=block');
     header('Referrer-Policy: strict-origin-when-cross-origin');
-    header("Content-Security-Policy: default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: https:; img-src 'self' data: https: blob:;");
+    // CSP: AngularJS 1.x requires 'unsafe-eval' and the app uses inline
+    // handlers, so those stay. External *scripts* are no longer allowed from
+    // arbitrary https origins (script-src is self-only), AJAX is locked to
+    // same-origin, and form posts are limited to self + the PayHere sandbox.
+    header("Content-Security-Policy: default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: https:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https:; font-src 'self' data: https:; img-src 'self' data: https: blob:; connect-src 'self'; form-action 'self' https://sandbox.payhere.lk;");
     header('Permissions-Policy: camera=(self), microphone=(), geolocation=()');
 }
 

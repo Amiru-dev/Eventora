@@ -8,7 +8,7 @@
  * - NFR-REL-001: Transactional updates
  * 
  * Can be run via Windows Task Scheduler, cron or manual evaluation.
- * Schedule: Every 1 minute (* * * * *)
+ * Schedule: Every 5 minutes (matching the README; holds themselves expire after 10 minutes)
  */
 
 if (php_sapi_name() !== 'cli') {

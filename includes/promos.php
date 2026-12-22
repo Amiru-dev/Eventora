@@ -143,7 +143,16 @@ function create_promo_code(array $data, int $adminUserId): array
         $validUntil = date('Y-m-d H:i:s', strtotime('+30 days'));
     }
 
-    if (strtotime($validUntil) <= strtotime($validFrom)) {
+    // The admin form submits date-only values (Y-m-d). Expand them to full-day
+    // boundaries so a code stays usable for the entire end date (instead of
+    // expiring at midnight) and a same-day code is accepted.
+    $validFromTs = strtotime($validFrom . (preg_match('/^\d{4}-\d{2}-\d{2}$/', $validFrom) ? ' 00:00:00' : ''));
+    $validUntilTs = strtotime($validUntil . (preg_match('/^\d{4}-\d{2}-\d{2}$/', $validUntil) ? ' 23:59:59' : ''));
+
+    if ($validFromTs === false || $validUntilTs === false) {
+        return ['success' => false, 'promo_id' => null, 'error' => 'Invalid start or expiration date provided.'];
+    }
+    if ($validUntilTs <= $validFromTs) {
         return ['success' => false, 'promo_id' => null, 'error' => 'Expiration date must be later than the start date.'];
     }
 
@@ -179,8 +188,8 @@ function create_promo_code(array $data, int $adminUserId): array
             ':max_discount'   => $maxDiscount,
             ':total_limit'    => $totalLimit,
             ':per_user_limit' => $perUserLimit,
-            ':vfrom'          => date('Y-m-d H:i:s', strtotime($validFrom)),
-            ':vuntil'         => date('Y-m-d H:i:s', strtotime($validUntil)),
+            ':vfrom'          => date('Y-m-d H:i:s', $validFromTs),
+            ':vuntil'         => date('Y-m-d H:i:s', $validUntilTs),
             ':created_by'     => $adminUserId
         ]);
 

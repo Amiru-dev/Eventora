@@ -171,6 +171,13 @@ include __DIR__ . '/../../templates/header.php';
                                 <div class="mt-2 small text-light">Scanning via camera... Hold QR code in front of lens</div>
                             </div>
 
+                            <!-- Shown when the browser lacks the Barcode Detector API (Firefox/Safari) -->
+                            <div id="scanUnsupportedNotice" class="alert alert-warning small text-start d-none mb-3" role="alert">
+                                <i class="bi bi-exclamation-triangle me-1"></i>
+                                Automatic QR scanning needs <strong>Chrome or Edge</strong> (this browser has no Barcode Detector API).
+                                The camera stays on for reference — please enter tokens manually below.
+                            </div>
+
                             <!-- Camera Fallback Visual Box -->
                             <div id="scannerPlaceholder" class="p-4 bg-dark text-white rounded-3 mb-3 d-flex flex-column align-items-center justify-content-center" style="min-height: 180px;">
                                 <i class="bi bi-qr-code-scan display-4 text-warning mb-2" aria-hidden="true"></i>
@@ -490,8 +497,13 @@ document.addEventListener('DOMContentLoaded', function() {
     const cameraContainer = document.getElementById('cameraContainer');
     const cameraVideo = document.getElementById('cameraVideo');
     const scannerPlaceholder = document.getElementById('scannerPlaceholder');
+    const scanUnsupportedNotice = document.getElementById('scanUnsupportedNotice');
     let videoStream = null;
     let scanInterval = null;
+    // Tokens already processed during the current camera session. Prevents a
+    // code held in front of the lens from being re-scanned (and spamming
+    // ALREADY_USED) on every 500ms tick.
+    const scannedTokens = new Set();
 
     toggleCamBtn.addEventListener('click', function() {
         if (videoStream) {
@@ -518,13 +530,16 @@ document.addEventListener('DOMContentLoaded', function() {
 
             // If BarcodeDetector is available in Chromium, use it
             if ('BarcodeDetector' in window) {
+                scanUnsupportedNotice.classList.add('d-none');
                 const detector = new BarcodeDetector({ formats: ['qr_code'] });
                 scanInterval = setInterval(() => {
                     detector.detect(cameraVideo)
                     .then(barcodes => {
                         if (barcodes.length > 0) {
                             const rawValue = barcodes[0].rawValue;
-                            if (rawValue && rawValue !== tokenInput.value) {
+                            // Process each unique ticket once per camera session.
+                            if (rawValue && !scannedTokens.has(rawValue)) {
+                                scannedTokens.add(rawValue);
                                 tokenInput.value = rawValue;
                                 processCheckin(rawValue);
                             }
@@ -532,6 +547,10 @@ document.addEventListener('DOMContentLoaded', function() {
                     })
                     .catch(() => {});
                 }, 500);
+            } else {
+                // Firefox/Safari expose no BarcodeDetector: keep the preview but
+                // surface a clear notice so staff fall back to manual entry.
+                scanUnsupportedNotice.classList.remove('d-none');
             }
         })
         .catch(err => {
@@ -545,6 +564,8 @@ document.addEventListener('DOMContentLoaded', function() {
             clearInterval(scanInterval);
             scanInterval = null;
         }
+        scannedTokens.clear();
+        scanUnsupportedNotice.classList.add('d-none');
         if (videoStream) {
             videoStream.getTracks().forEach(t => t.stop());
             videoStream = null;

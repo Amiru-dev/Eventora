@@ -1,6 +1,6 @@
 # Eventora - Campus Event Booking System
 
-[![Version](https://img.shields.io/badge/version-1.0-blue.svg)](Eventora_SRS.md)
+[![Version](https://img.shields.io/badge/version-1.0-blue.svg)](https://github.com/Amiru-dev/Eventora)
 [![PHP](https://img.shields.io/badge/PHP-8.2-777BB4.svg?logo=php&logoColor=white)](https://www.php.net/)
 [![MySQL](https://img.shields.io/badge/MySQL-8.0-4479A1.svg?logo=mysql&logoColor=white)](https://www.mysql.com/)
 [![Bootstrap](https://img.shields.io/badge/Bootstrap-5.3-7952B3.svg?logo=bootstrap&logoColor=white)](https://getbootstrap.com/)
@@ -127,7 +127,7 @@ flowchart TD
 | **Payment Gateway** | PayHere Sandbox | v1.0 | Off-site checkout, server-to-server IPN callbacks, MD5 signature check |
 | **Email Service** | PHPMailer | 6.9.1 | Transactional SMTP with fallback offline simulation logger |
 | **QR Code Engine** | phpqrcode | 1.1.4 | Pure PHP vector SVG and raster QR generation (zero external dependencies) |
-| **Version Control** | Git | 2.40+ | 15 distinct, verified feature commits pushed to GitHub `main` |
+| **Version Control** | Git | 2.40+ | 50+ verified feature commits pushed to GitHub `main` |
 
 ---
 
@@ -273,6 +273,9 @@ PAYHERE_SECRET=YOUR_PAYHERE_SANDBOX_SECRET
 
 > [!IMPORTANT]
 > The `.env` file is gitignored and will NOT be committed to version control. This keeps your credentials secure.
+
+> [!NOTE]
+> The PHP files in `config/` (`database.php`, `mail.php`, `payhere.php`) are committed to the repository and contain **no secrets** — they read every value from `.env` at runtime via `getenv()`. You only need to create and fill in `.env`; you do **not** create or edit the `config/*.php` files.
 
 ---
 
@@ -488,7 +491,6 @@ Eventora was engineered to satisfy all Non-Functional Security Requirements:
 ```
 Eventora/
 ├── index.php                          # Public landing page with AngularJS event exploration
-├── Eventora_SRS.md                    # Official Software Requirements Specification
 ├── README.md                          # Comprehensive setup & operational guide (NFR-MNT-004)
 ├── docs/
 │   └── screenshots/                   # UI screenshots embedded in this README
@@ -498,12 +500,9 @@ Eventora/
 ├── config/                            # Core Configuration Files
 │   ├── app.php                        # Application constants, timezone (Asia/Colombo), currency (LKR)
 │   ├── env.php                        # Environment variable loader (reads from .env)
-│   ├── database.php                   # PDO MySQL database connection (reads from .env, gitignored)
-│   ├── database.php.example           # Database config template (safe to commit)
-│   ├── mail.php                       # PHPMailer SMTP & simulation settings (reads from .env, gitignored)
-│   ├── mail.php.example               # Mail config template (safe to commit)
-│   ├── payhere.php                    # PayHere Sandbox merchant ID & secret (reads from .env, gitignored)
-│   └── payhere.php.example            # PayHere config template (safe to commit)
+│   ├── database.php                   # PDO MySQL connection (reads from .env; committed, contains no secrets)
+│   ├── mail.php                       # PHPMailer SMTP & simulation settings (reads from .env; committed, no secrets)
+│   └── payhere.php                    # PayHere Sandbox merchant ID & secret (reads from .env; committed, no secrets)
 │
 ├── setup/                             # Database Setup Scripts
 │   ├── schema.sql                     # Full relational DDL (13 tables, keys, indexes)
@@ -623,7 +622,7 @@ C:\xampp\php\php.exe cron/send_reminders.php
 
 ### Manual Acceptance Testing Walkthrough:
 1. **Public Browsing:** Visit [`http://localhost/Eventora/`](http://localhost/Eventora/) and search "Web", filter by "Workshop", and sort by price.
-2. **Student Booking:** Log in as `student@eventora.com` / `Student@123`, book 2 seats for an event, apply promo code `NIIBS2025`, and complete checkout.
+2. **Student Booking:** Log in as `student@eventora.com` / `Student@123`, book 2 seats for an event, apply promo code `WELCOME10` (10% off, minimum spend LKR 500), and complete checkout.
 3. **QR E-Ticket:** Navigate to "My Bookings" and view the printable e-ticket with offline QR code.
 4. **Venue Check-in:** Log in as `organizer@eventora.com` / `Organizer@123`, open the Check-in Console, and validate the ticket token.
 5. **Admin Monitoring:** Log in as `admin@eventora.com` / `Admin@123`, inspect real-time KPIs, review Chart.js category distribution, download system CSVs, and inspect the immutable Audit Trail.

@@ -162,6 +162,18 @@ function update_event(int $eventId, int $organizerProfileId, array $data, bool $
             return ['success' => false, 'error' => 'Access denied: You can only edit your own events.'];
         }
 
+        // Defense in depth: a suspended/rejected organizer must not be able to
+        // edit events even if a stale session somehow reaches this point. The
+        // primary guard is the session revalidation in current_user(), which
+        // revokes suspended organizers before they can load the edit form.
+        if (!$isAdmin && $organizerProfileId > 0) {
+            $apStmt = $pdo->prepare("SELECT approval_status FROM organizer_profiles WHERE profile_id = :pid LIMIT 1");
+            $apStmt->execute([':pid' => $organizerProfileId]);
+            if ($apStmt->fetchColumn() !== 'approved') {
+                return ['success' => false, 'error' => 'Your organizer account is not approved to manage events.'];
+            }
+        }
+
         $newCapacity = isset($data['capacity']) ? (int)$data['capacity'] : (int)$current['capacity'];
 
         // 2. Capacity change is validated again under the event row lock just

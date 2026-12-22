@@ -1,7 +1,7 @@
 # === Credentials & Secrets ===
-config/payhere.php
-config/mail.php
-config/database.php
+# Only .env holds real secrets. The config/*.php files are environment-driven
+# (they read from .env via getenv) and contain NO credentials, so they are
+# committed to guarantee a fresh clone runs out of the box.
 .env
 
 # === IDE & Editor ===
@@ -28,8 +28,9 @@ composer.lock
 # === Node (if used) ===
 node_modules/
 
-# === Uploads (user-generated) ===
-uploads/
+# === Uploads (ignore user-uploaded files; keep the security .htaccess) ===
+uploads/*
+!uploads/.htaccess
 
 # === Temporary Files ===
 *.tmp

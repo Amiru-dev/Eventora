@@ -1,0 +1,31 @@
+# Uploads are image-only. Deny direct access by default, then allow images.
+<IfModule mod_authz_core.c>
+    Require all denied
+
+    <FilesMatch "\.(jpg|jpeg|png|gif|webp)$">
+        Require all granted
+    </FilesMatch>
+
+    # Deny execution of any PHP or other scripts in this directory
+    <FilesMatch "\.(php|phtml|php3|php4|php5|php7|php8|phps|cgi|pl|py|jsp|asp|aspx|sh)$">
+        Require all denied
+    </FilesMatch>
+</IfModule>
+
+# Legacy Apache 2.2 fallback, used only when mod_authz_core is unavailable
+<IfModule !mod_authz_core.c>
+    Order Deny,Allow
+    Deny from all
+
+    <FilesMatch "\.(jpg|jpeg|png|gif|webp)$">
+        Order Deny,Allow
+        Allow from all
+    </FilesMatch>
+
+    <FilesMatch "\.(php|phtml|php3|php4|php5|php7|php8|phps|cgi|pl|py|jsp|asp|aspx|sh)$">
+        Order Deny,Allow
+        Deny from all
+    </FilesMatch>
+</IfModule>
+
+Options -ExecCGI -Indexes

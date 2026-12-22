@@ -29,14 +29,18 @@ start_session_safe();
  * @param string $ip
  * @return bool
  */
-function get_rate_limit_file(string $ip): string
+function get_rate_limit_file(string $ip, string $email = ''): string
 {
-    return rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'eventora_ratelimit_' . hash('sha256', $ip) . '.json';
+    // Key on IP + submitted email so repeated failures for one account do not
+    // lock out other users sharing the same campus NAT IP, while still
+    // throttling targeted brute-force attempts against a single account.
+    $key = strtolower(trim($ip)) . '|' . strtolower(trim($email));
+    return rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'eventora_ratelimit_' . hash('sha256', $key) . '.json';
 }
 
-function is_login_rate_limited(string $ip): bool
+function is_login_rate_limited(string $ip, string $email = ''): bool
 {
-    $file = get_rate_limit_file($ip);
+    $file = get_rate_limit_file($ip, $email);
     if (!file_exists($file)) {
         return false;
     }
@@ -57,9 +61,9 @@ function is_login_rate_limited(string $ip): bool
  * 
  * @param string $ip
  */
-function record_login_failure_rate(string $ip): void
+function record_login_failure_rate(string $ip, string $email = ''): void
 {
-    $file = get_rate_limit_file($ip);
+    $file = get_rate_limit_file($ip, $email);
     $now = time();
     $data = ['count' => 1, 'first_time' => $now];
 
@@ -82,9 +86,9 @@ function record_login_failure_rate(string $ip): void
  * 
  * @param string $ip
  */
-function reset_login_failures_rate(string $ip): void
+function reset_login_failures_rate(string $ip, string $email = ''): void
 {
-    $file = get_rate_limit_file($ip);
+    $file = get_rate_limit_file($ip, $email);
     if (file_exists($file)) {
         @unlink($file);
     }
@@ -277,7 +281,7 @@ function login_user(string $email, string $password): array
     $clientIp = get_client_ip();
 
     // Brute-force throttling check (NFR-SEC-004, NFR-SEC-007)
-    if (is_login_rate_limited($clientIp)) {
+    if (is_login_rate_limited($clientIp, $email)) {
         log_audit_action(null, 'security.rate_limited', 'auth', null, [
             'ip'     => $clientIp,
             'email'  => $email,
@@ -302,7 +306,7 @@ function login_user(string $email, string $password): array
         $user = $stmt->fetch();
 
         if (!$user) {
-            record_login_failure_rate($clientIp);
+            record_login_failure_rate($clientIp, $email);
             log_audit_action(null, 'auth.login_failure', 'user', null, [
                 'email'  => $email,
                 'reason' => 'user_not_found',
@@ -313,7 +317,7 @@ function login_user(string $email, string $password): array
 
         // Verify hashed password (FR-AUTH-002)
         if (!password_verify($password, $user['password_hash'])) {
-            record_login_failure_rate($clientIp);
+            record_login_failure_rate($clientIp, $email);
             log_audit_action((int)$user['user_id'], 'auth.login_failure', 'user', (int)$user['user_id'], [
                 'email'  => $email,
                 'reason' => 'invalid_password',
@@ -324,7 +328,7 @@ function login_user(string $email, string $password): array
 
         // Account status check
         if ((int)$user['is_active'] !== 1) {
-            record_login_failure_rate($clientIp);
+            record_login_failure_rate($clientIp, $email);
             log_audit_action((int)$user['user_id'], 'auth.login_blocked', 'user', (int)$user['user_id'], [
                 'email'  => $email,
                 'reason' => 'account_deactivated'
@@ -372,7 +376,7 @@ function login_user(string $email, string $password): array
         }
 
         // Authentication successful - reset failure counter
-        reset_login_failures_rate($clientIp);
+        reset_login_failures_rate($clientIp, $email);
 
         // Regenerate session ID to prevent session fixation attacks (FR-AUTH-005)
         session_regenerate_id(true);
@@ -443,6 +447,43 @@ function current_user(): ?array
         $_SESSION['user']['user_id'] = $_SESSION['user']['id'];
     } elseif (!isset($_SESSION['user']['id']) && isset($_SESSION['user']['user_id'])) {
         $_SESSION['user']['id'] = $_SESSION['user']['user_id'];
+    }
+
+    // Revalidate the live session against the database at most once per request
+    // so that deactivated users and suspended/rejected organizers lose access
+    // immediately, instead of retaining it until logout or session expiry
+    // (FR-AUTH-004, NFR-SEC-004). Login already gates these states; this closes
+    // the gap for sessions established before a status change.
+    static $revalidated = false;
+    if (!$revalidated) {
+        $revalidated = true;
+        $uid = (int)($_SESSION['user']['user_id'] ?? 0);
+        $pdo = function_exists('get_db_connection') ? get_db_connection() : null;
+        if ($pdo && $uid > 0) {
+            try {
+                $stmt = $pdo->prepare("
+                    SELECT u.is_active, op.approval_status
+                    FROM users u
+                    LEFT JOIN organizer_profiles op ON op.user_id = u.user_id
+                    WHERE u.user_id = :uid
+                    LIMIT 1
+                ");
+                $stmt->execute([':uid' => $uid]);
+                $row = $stmt->fetch();
+                $role = $_SESSION['user']['role'] ?? '';
+                $stillValid = $row
+                    && (int)$row['is_active'] === 1
+                    && ($role !== 'organizer' || ($row['approval_status'] ?? '') === 'approved');
+                if (!$stillValid) {
+                    unset($_SESSION['user']);
+                    error_log("Eventora: session revoked for user #{$uid} (deactivated or organizer not approved).");
+                    return null;
+                }
+            } catch (\Throwable $e) {
+                // Fail open on a transient DB error; the session was authenticated.
+                error_log('Eventora: session revalidation skipped: ' . $e->getMessage());
+            }
+        }
     }
 
     return $_SESSION['user'];
