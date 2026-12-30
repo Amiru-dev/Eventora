@@ -12,12 +12,12 @@ require_once __DIR__ . '/env.php';
 define('APP_NAME', 'Eventora');
 define('APP_VERSION', '1.0');
 
-$appUrl = getenv('APP_URL') ?: 'http://localhost/Eventora';
+$appUrl = env('APP_URL') ?: 'http://localhost/Eventora';
 define('APP_URL', $appUrl);
 
 // Determine the runtime environment. Defaults to "local" only for loopback
 // URLs so a deployment on a public domain automatically becomes production.
-$appEnv = getenv('APP_ENV');
+$appEnv = env('APP_ENV');
 if ($appEnv === false || trim((string)$appEnv) === '') {
     $appHost = strtolower((string)parse_url($appUrl, PHP_URL_HOST));
     $appEnv  = in_array($appHost, ['localhost', '127.0.0.1', '::1'], true) ? 'local' : 'production';
@@ -27,10 +27,10 @@ define('APP_ENV', $appEnv);
 define('APP_IS_LOCAL', $appEnv === 'local');
 
 // --- Timezone & Locale ---
-$timezone = getenv('APP_TIMEZONE') ?: 'Asia/Colombo';
+$timezone = env('APP_TIMEZONE') ?: 'Asia/Colombo';
 date_default_timezone_set($timezone);
 define('APP_TIMEZONE', $timezone);
-define('APP_CURRENCY', getenv('APP_CURRENCY') ?: 'LKR');
+define('APP_CURRENCY', env('APP_CURRENCY') ?: 'LKR');
 define('APP_CURRENCY_DECIMALS', 2);
 
 // --- Session ---

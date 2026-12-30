@@ -11,8 +11,8 @@ if (!defined('APP_URL')) {
 }
 
 // PayHere Sandbox Merchant Credentials (FR-PAY-001)
-define('PAYHERE_MERCHANT_ID', getenv('PAYHERE_MERCHANT_ID') ?: '');
-define('PAYHERE_MERCHANT_SECRET', getenv('PAYHERE_SECRET') ?: '');
+define('PAYHERE_MERCHANT_ID', env('PAYHERE_MERCHANT_ID') ?: '');
+define('PAYHERE_MERCHANT_SECRET', env('PAYHERE_SECRET') ?: '');
 
 // PayHere Endpoints (Sandbox environment only during development/assessment, FR-PAY-001)
 define('PAYHERE_CHECKOUT_URL', 'https://sandbox.payhere.lk/pay/checkout');
@@ -26,7 +26,7 @@ define('PAYHERE_ENVIRONMENT', 'sandbox');
  * for local/loopback installations; any public deployment must opt in via
  * PAYHERE_SIMULATION=true (and should normally never do so in production).
  */
-$payhereSimulationEnv = getenv('PAYHERE_SIMULATION');
+$payhereSimulationEnv = env('PAYHERE_SIMULATION');
 if ($payhereSimulationEnv !== false && trim((string)$payhereSimulationEnv) !== '') {
     $payhereSimulation = filter_var($payhereSimulationEnv, FILTER_VALIDATE_BOOLEAN);
 } else {
